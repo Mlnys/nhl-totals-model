@@ -1,0 +1,31 @@
+{
+  "_comment": [
+    "Šablona vstupu denního běhu. Skutečný `input/input.json` se z větší části",
+    "GENERUJE: `python main.py --only vstup` doplní datum, oba týmy i nhl_game_id",
+    "z rozpisu NHL API.",
+    "",
+    "Ručně se doplňují JEN startující brankáři. NHL API je před zápasem nezná",
+    "a `home_goalie_id` / `away_goalie_id` jsou oficiální NHL ID hráčů.",
+    "Chybějící brankář je TVRDÁ CHYBA (MissingGoalies), ne tichá výchozí hodnota —",
+    "bez té pojistky by featura `opp_backup_goalie` vyšla stejně u všech zápasů",
+    "a nic by to neohlásilo."
+  ],
+  "games": [
+    {
+      "date": "2026-09-29",
+      "home_team": "Carolina Hurricanes",
+      "away_team": "Florida Panthers",
+      "nhl_game_id": 2026020001,
+      "home_goalie_id": 8477970,
+      "away_goalie_id": 8477968
+    },
+    {
+      "date": "2026-09-29",
+      "home_team": "Toronto Maple Leafs",
+      "away_team": "Montreal Canadiens",
+      "nhl_game_id": 2026020002,
+      "home_goalie_id": 8479361,
+      "away_goalie_id": 8481033
+    }
+  ]
+}

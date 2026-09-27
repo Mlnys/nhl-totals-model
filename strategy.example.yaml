@@ -1,0 +1,140 @@
+# Šablona výběrového pravidla a stakingu.
+#
+# ╔═══════════════════════════════════════════════════════════════════════╗
+# ║  🔴 VŠECHNY HODNOTY NÍŽ JSOU ZÁSTUPNÉ A NEODPOVÍDAJÍ NIČEMU REÁLNÉMU. ║
+# ║     Jsou tu proto, aby byl vidět TVAR konfigurace, ne její obsah.     ║
+# ╚═══════════════════════════════════════════════════════════════════════╝
+#
+# Použití::
+#
+#     cp strategy.example.yaml strategy.yaml
+#     # …a doplnit vlastní hodnoty
+#
+# `strategy.yaml` je v `.gitignore` a do repozitáře se nikdy nedostane.
+#
+# ---------------------------------------------------------------------------
+# PROČ TENHLE SOUBOR EXISTUJE
+#
+# Výběrové pravidlo je jediná část projektu, která je sama o sobě obchodním
+# rozhodnutím — zbytek je infrastruktura. Je proto oddělené od kódu, aby šlo
+# repozitář sdílet, aniž by se sdílelo i ono.
+#
+# Důsledek, se kterým se počítá: **klon bez `strategy.yaml` nesestaví sázku.**
+# Sběr dat (L0), featury (L1) i predikce λ fungují; zastaví se až krok výběru.
+# Je to záměr, ne nedodělek.
+#
+# ⚠️ Není to obecný „config pravidel". Existuje jediný takový soubor a jediná
+# načítací funkce (`scripts.utils.config.get_strategy()`), takže trénink
+# i produkce čtou prokazatelně totéž. Dvě různé sady prahů pro backtest
+# a produkci jsou přesně to, čemu tahle konstrukce brání.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Dvoukrokové výběrové pravidlo:
+#
+#   krok 1:  vyber zápasy, kde je λ_total pod `lambda_quantile` kvantilem λ
+#            ze zápasů odehraných do PŘEDCHOZÍHO DNE téže sezóny
+#            (jeden práh na herní den, leak-free, min. `lambda_min_history`)
+#   krok 2:  z nich vsaď `side` na linii `line`, když edge > `min_edge`
+#            → nanejvýš jedna sázka na zápas
+# ---------------------------------------------------------------------------
+pravidlo:
+  # Kvantil λ, pod kterým se zápas považuje za nízkoskórový. 0–1.
+  # ZÁSTUPNÁ HODNOTA (0.50 = medián, tedy žádný výběr).
+  lambda_quantile: 0.50
+
+  # Kolik zápasů sezóny musí být odehráno, než se kvantil vůbec počítá.
+  # Z krátké historie je odhad nestabilní.
+  lambda_min_history: 100
+
+  # Gólová linie a strana sázky. Linie musí být jedna z `scrape.goal_lines`
+  # v `config.yaml`, strana je "under" nebo "over".
+  # ZÁSTUPNÉ HODNOTY.
+  line: 5.5
+  side: over
+
+  # Minimální edge proti de-vigované pravděpodobnosti sázkovky.
+  # ZÁSTUPNÁ HODNOTA.
+  min_edge: 0.10
+
+# ---------------------------------------------------------------------------
+# Starší dvoustranné pravidlo. V projektu se podle něj nesází — zůstává
+# jen jako regresní kontrola, že se přidáním nového pravidla nerozbila
+# původní cesta výpočtu.
+#
+# 🔴 Poučení, které z něj zbylo: okno na `model_vs_line` (tedy na rozdílu
+# λ_total − goal_line) je podmínka na dvojici zápas–linie, kdežto patří na
+# ZÁPAS. Dolní mez takového okna umí tiše vyloučit právě tu podmnožinu,
+# kvůli které se sází — a nikdo se to nedozví, dokud se neměří podle
+# vlastnosti zápasu místo podle linie.
+#
+# ZÁSTUPNÉ HODNOTY, stejně jako všude jinde v tomhle souboru.
+# ---------------------------------------------------------------------------
+stare_pravidlo:
+  selected_lines: [4.5, 7.5]
+  under_model_vs_line: [-0.5, 0.5]
+  over_model_vs_line: [-0.5, 0.5]
+
+# ---------------------------------------------------------------------------
+# Staking.
+#
+# Ploché sázení: na každou sázku táž částka. Změřeno, že edge uvnitř
+# pravidla sázky neřadí, takže se na velikost sázky použít nedá — a že se
+# ploché sázení od úměrného v mediánu nerozlišuje, takže se bere průhlednější
+# z obou. Kelly je vyřazený: sázel by podle sebedůvěry modelu, o které je
+# změřeno, že je násobně přehnaná.
+#
+# ⚠️ Jednotka se volí tak, aby byl přijatelný nejhorší scénář, ne aby byl
+# co nejvýnosnější ten optimistický.
+# ---------------------------------------------------------------------------
+staking:
+  # ZÁSTUPNÉ HODNOTY.
+  stake_czk: 1000.0
+  bankroll_czk: 100000.0
+
+  # Kolik sázek dá sezóna. Dopředu se to neví, proto se počítá i s krajními
+  # hodnotami. ZÁSTUPNÉ HODNOTY.
+  season_sizes:
+    - ["průměrná sezóna", 100]
+    - ["nejsilnější sezóna", 200]
+    - ["nejslabší sezóna", 50]
+
+# ---------------------------------------------------------------------------
+# Monitoring — sedí propad a zisk na očekávaném rozdělení?
+# ---------------------------------------------------------------------------
+monitoring:
+  # Propad (v jednotkách sázky), nad kterým se má pravidlo přehodnotit.
+  # Smysluplná volba je vysoký percentil scénáře „pravidlo nefunguje".
+  # ZÁSTUPNÁ HODNOTA.
+  prehodnotit_jednotek: 50.0
+
+  # Přes kolik sázek se ta hranice počítá (např. tři sezóny průměrného
+  # objemu). ZÁSTUPNÁ HODNOTA.
+  horizont_prehodnoceni: 300
+
+  # Scénáře pravdy, proti kterým se skutečnost porovnává: bodový odhad,
+  # dolní mez intervalu spolehlivosti a „celý nález byl artefakt".
+  # ZÁSTUPNÉ HODNOTY.
+  truths:
+    - ["optimistický scénář", 0.1000]
+    - ["dolní mez CI", 0.0500]
+    - ["pravidlo nefunguje", 0.0000]
+
+# ---------------------------------------------------------------------------
+# Čísla, která musí regresní kontroly reprodukovat.
+#
+# `null` znamená „nekontroluje se". Doplňte, až budete mít vlastní výsledky
+# backtestu — teprve pak vám kontroly ohlídají, že se cestou nic nerozbilo.
+# ---------------------------------------------------------------------------
+regrese:
+  varianta_a: {n: null, roi: null}
+  varianta_a_posledni_sezona: {n: null, roi: null}
+  walk_forward: {n: null, roi: null}
+  reference: {n: null, roi: null}
+
+# ---------------------------------------------------------------------------
+# Podklad pro losování ve stakingu a monitoringu — mezivýsledek, ne zdroj
+# pravdy. Vzniká přepočtem pravidla z databáze. Cesta je relativní ke kořeni.
+# ---------------------------------------------------------------------------
+podklad:
+  sazky_csv: temp_outputs/sazky.csv

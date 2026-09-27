@@ -1,0 +1,93 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# 1. Credentials k DB — nikdy necommitovat
+# ═══════════════════════════════════════════════════════════════════════════
+.env
+
+# Výběrové pravidlo a staking. Jediná část projektu, která je sama o sobě
+# obchodním rozhodnutím. Šablona `strategy.example.yaml` ve verzování JE.
+strategy.yaml
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 2. PRIVÁTNÍ VRSTVA — výzkum a poznámky
+#
+# Repozitář je kostra projektu, ne jeho úplná záloha. Tyhle soubory popisují,
+# JAK se k pravidlu došlo — tedy přesně to, co se sdílet nemá. Zálohují se
+# mimo git.
+#
+# 🔴 Když se sem něco přidá, musí to přibýt i do `PRIVATNI` ve
+# `scripts/gen_api_docs.py`, jinak bude `docs/API.md` popisovat moduly,
+# které v repozitáři nejsou. Kontrola `dokumentace` v `check_all.py` to
+# odhalí, ale lepší je na to myslet rovnou.
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Zmrazená definice pravidla a jeho vyhodnocení
+scripts/variant_a.py
+scripts/evaluate_model.py
+scripts/export_variant_a_bets.py
+
+# Volba velikosti sázky a výhled sezóny
+scripts/staking.py
+scripts/season_outlook.py
+
+# Hledání featur a diagnostiky, kterými se k pravidlu došlo
+scripts/benchmark_vs_market.py
+scripts/diagnose_volume.py
+scripts/diagnose_volume_drift.py
+scripts/diagnose_threshold_windows.py
+scripts/diagnose_rolling_stability.py
+
+# Notebooky, které TRÉNUJÍ MODEL a nesou uložené naměřené výsledky.
+#
+# 🔴 Kritérium je „nese know-how", ne „nepatří do denního běhu". Ostatní
+# notebooky ve `scripts/prototypes/` ve verzování ZŮSTÁVAJÍ, i ty
+# jednorázové (`L0_distance` počítá vzdálenosti mezi arénami): ukazují
+# architekturu, logiku v sobě nemají a jejich výstupy odstraní filtr
+# `nbstripout` při `git add`. Vyhazuje se výstup, kód se nechává — jinak
+# by v `l1.games_features` figuroval sloupec, u kterého z repozitáře nejde
+# poznat, odkud se vzal.
+scripts/prototypes/v1_L2_training_poisson_model.ipynb
+
+# Pracovní poznámky a dokumentace k projektu
+CLAUDE.md
+docs_and_notes/
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 3. GENEROVATELNÉ — vyrobí to kód, do verzování to nepatří
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Natrénované modely. `feature_columns.json` je tu taky: je to sada featur,
+# tedy výsledek výběru, ne vstup.
+model/
+
+# Data. MoneyPuck CSV má ~126 MB, tedy přes limit GitHubu, a všechno ostatní
+# se dá znovu stáhnout.
+data/
+
+# Mezivýsledky, zálohy tabulek a exporty
+temp_outputs/
+
+# Vstup denního běhu — konkrétní zápasy a brankáři. Šablona je
+# `input/input.example.json`.
+input/input.json
+input/archiv_inputs/
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 4. PROSTŘEDÍ A ODPAD
+# ═══════════════════════════════════════════════════════════════════════════
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.vscode/
+.idea/
+
+# Windows NTFS alternate data streams (vznikají při kopírování přes WSL)
+*:Zone.Identifier
+
+# macOS
+.DS_Store

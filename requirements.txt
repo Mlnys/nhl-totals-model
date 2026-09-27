@@ -1,0 +1,42 @@
+# Python 3.11.
+#
+#     python -m venv .venv && . .venv/bin/activate
+#     pip install -r requirements.txt
+#
+# Verze jsou zapsané přesně, protože projekt porovnává čísla mezi běhy —
+# regresní kontroly hlídají shodu na čtyři desetinná místa a tichá změna
+# ve statsmodels nebo numpy by se projevila jako „něco se rozbilo".
+
+# --- data a výpočet --------------------------------------------------------
+pandas==2.3.2
+numpy==2.3.3
+scipy==1.16.2
+statsmodels==0.14.6          # Poisson GLM
+scikit-learn==1.7.2
+
+# --- databáze --------------------------------------------------------------
+SQLAlchemy==2.0.43
+psycopg2-binary==2.9.10
+
+# --- zdroje dat ------------------------------------------------------------
+requests==2.32.5
+beautifulsoup4==4.14.0
+selenium==4.35.0             # jen OddsPortal (Next.js SPA); zbytek jde přes requests
+nhl-api-py==3.0.2
+geopy==2.4.1                 # vzdálenosti mezi arénami, jednorázově
+
+# --- konfigurace -----------------------------------------------------------
+PyYAML==6.0.3
+python-dotenv==1.2.3
+
+# --- prototypy v noteboocích ----------------------------------------------
+# Produkční běh (`python main.py`) je nepotřebuje.
+ipykernel==6.30.1
+matplotlib==3.10.8
+openpyxl==3.1.5
+
+# --- vývoj -----------------------------------------------------------------
+# 🔴 Zapnout před prvním commitem, jinak se do repozitáře dostanou výstupy
+# notebooků včetně dat z databáze:
+#     nbstripout --install
+nbstripout==0.8.1

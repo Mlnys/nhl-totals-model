@@ -1,0 +1,538 @@
+# Architektura — od zdrojů dat k sázkovému lístku
+
+Mapa celého řešení: kde se data berou, čím projdou a co z nich vypadne.
+Referenční popis každé funkce je v [API.md](API.md) (generovaný z docstringů).
+Rozhodnutí a jejich důvody jsou v `CLAUDE.md` v kořeni projektu — **tenhle
+soubor popisuje, JAK to funguje, ne PROČ se to tak rozhodlo.**
+
+Stav k 19. 9. 2026. Diagramy jsou v Mermaid, takže se vykreslí v náhledu
+VS Code i na GitHubu.
+
+---
+
+## 1. Jednou větou
+
+Z pěti zdrojů (čtyři scrapované, jeden ruční) se plní **L0** (surová data),
+nad nimi **L1** počítá featury na úrovni tým–zápas, **L2** z nich Poissonovým
+GLM spočítá očekávané góly obou týmů, sečte je na `λ_total`, převede na férové
+kurzy a porovná s nabídkou sázkovek — a co projde **variantou A**, zapíše jako
+doporučenou sázku, kterou při některém z dalších běhů sám vyhodnotí.
+
+---
+
+## 2. Velký obrázek
+
+```mermaid
+flowchart TB
+    subgraph SRC["🌐 Externí zdroje"]
+        NHL["NHL API<br/>api-web.nhle.com<br/>rozpis, skóre, boxscore"]
+        BX["BetExplorer<br/>čistá cesta /results/<br/>+ /match-odds-old/"]
+        MP["MoneyPuck<br/>all_teams.csv, 126 MB<br/>podmíněné stažení"]
+        OP["OddsPortal<br/>Selenium, jediný zdroj<br/>předzápasových kurzů"]
+        GEO["data/teams.csv<br/>+ geopy"]
+    end
+
+    subgraph MAN["✋ Ruční vstupy"]
+        GOAL["Startující brankáři<br/>konsenzus z 5 stránek<br/>→ input/input.json"]
+        CFG["config.yaml<br/>parametry scrapu"]
+        ENV[".env<br/>přístup k databázi"]
+    end
+
+    subgraph L0["L0 — surová data, zrcadlo zdrojů"]
+        GL["l0.game_list<br/>6 560"]
+        GAS["l0.game_advanced_stats<br/>6 560"]
+        GT["l0.goalie_tracker<br/>26 238"]
+        BCB["l0.bet_course_bookmaker<br/>138 783"]
+        OU["l0.odds_upcoming<br/>append-only"]
+        DIST["l0.distance<br/>496"]
+    end
+
+    subgraph L1["L1 — featury nad historií"]
+        GF["l1.games_features<br/>6 560 × 81 sloupců"]
+    end
+
+    subgraph L2["L2 — model, pravidlo, evidence"]
+        MODEL["model/poisson_model_v1/<br/>Poisson GLM, 11 featur K4"]
+        TLP["l2.team_lambda_predictions<br/>λ a featury běhu"]
+        VB["l2.valuation_bets<br/>evidence sázek"]
+    end
+
+    subgraph OUT["📤 Výstupy"]
+        TICKET["Sázkový lístek<br/>zápas, linie, strana,<br/>kurz, sázkovka, částka"]
+        MON["Monitoring<br/>propad proti kroku 5"]
+        CHK["Kontroly<br/>check_all.py"]
+    end
+
+    NHL --> GL
+    BX --> GL
+    MP --> GAS
+    NHL --> GT
+    BX --> BCB
+    OP --> OU
+    NHL -.->|"hrací den je<br/>autorita"| OU
+    GEO --> DIST
+    ENV -.-> L0
+
+    GL --> GF
+    GAS --> GF
+    GT --> GF
+    DIST --> GF
+    CFG -.-> BCB
+    CFG -.-> OU
+
+    GF -->|"trénink<br/>mimo denní běh"| MODEL
+    GF -->|"λ odehraných zápasů<br/>→ práh"| TLP
+    GOAL --> TLP
+    NHL -->|"rozpis dne"| GOAL
+    MODEL --> TLP
+    OU --> VB
+    TLP --> VB
+    VB --> TICKET
+    GF -->|"výsledek v 60 min<br/>→ vyhodnocení"| VB
+    VB --> MON
+    GL --> CHK
+    GF --> CHK
+
+    classDef src fill:#e8f0fe,stroke:#4285f4,color:#111
+    classDef man fill:#fff4e5,stroke:#f9ab00,color:#111
+    classDef out fill:#e6f4ea,stroke:#34a853,color:#111
+    class NHL,BX,MP,OP,GEO src
+    class GOAL,CFG,ENV man
+    class TICKET,MON,CHK out
+```
+
+🔴 **Dvě hrany, které se snadno přehlédnou a jsou přitom podstatné:**
+
+1. **`l1.games_features → l2.team_lambda_predictions`** — práh λ se počítá
+   z λ **odehraných** zápasů běžící sezóny, které si produkce **dopočítá
+   týmž modelem** z L1. Nestojí tedy na tom, že někdo nezapomněl pustit denní
+   běh. `l2.team_lambda_predictions` je audit, ne vstup.
+2. **`l1.games_features → l2.valuation_bets`** — vyhodnocení sázky bere
+   `total_goals` z L1, což je total **v základní hrací době**. Total včetně
+   prodloužení by ROI srazilo na zlomek — je to záměna trhu, ne detail.
+
+---
+
+## 3. Zdroje dat
+
+| zdroj | co dodává | jak často | dosah zpět | modul |
+|---|---|---|---|---|
+| **NHL API** | které zápasy patří do základní části (`gameType == 2`), datum, skóre, boxscore s brankáři | denně, 1–4 dotazy | **celá sezóna** | `utils/nhl_api.py`, `nhlpy` |
+| **BetExplorer** `/results/` | `betexplorer_match_id` — primární klíč `l0.game_list` | denně, **1 dotaz** | 🔴 **~82 zápasů ≈ 10 herních dnů** | `utils/betexplorer.py` |
+| **BetExplorer** `/match-odds-old/` | historické kurzy po sázkovkách | ⚠️ **čtvrtletně**, ne denně | archiv bez omezení | `utils/betexplorer.py` |
+| **MoneyPuck** | pokročilé statistiky (xG, corsi, high-danger) | denně, podmíněně (304 / 0 B) | celá historie od 2008/09 | `utils/moneypuck.py` |
+| **OddsPortal** | 🔴 **kurzy na nadcházející zápasy** | v den sázení | ❌ **nikdy** | `utils/oddsportal.py` |
+| **teams.csv + geopy** | vzdálenosti mezi arénami | jednorázově | — | notebook `L0_distance` |
+
+🔴 **Záloha zdroje předzápasových kurzů NEEXISTUJE.** BetExplorer u zápasu za
+tři dny nemá vypsané žádné kurzy — ani 1X2. Když OddsPortal vypadne, ten den
+se nesází. Je to vlastnost, ne porucha.
+
+🔴 **Jediné, co se samo nedožene, je `betexplorer_match_id`** za hranicí ~10
+herních dnů. Záchranná cesta je `bx.fetch_all_team_results()` (32 dotazů,
+~59 % sezóny); starší díra se řeší jednorázově a vědomě, ne z cronu.
+
+### Ruční vstupy — co člověk musí dodat
+
+| vstup | kde | proč to nejde automaticky |
+|---|---|---|
+| 🔴 **startující brankáři** | `input/input.json`, pole `home_goalie_id` / `away_goalie_id` | NHL API je před zápasem **nezná**. V aktuálním řešení se skládá konsenzus z pěti stránek: MoneyPuck game-level, DailyFaceoff, Rotowire, GamedayTweets, nhl.com lineup projections. |
+| parametry scrapu | `config.yaml` | Každé číslo mění výsledky, proto **patří do verzování** — změna má být vidět v diffu. |
+| přístup k databázi | `.env` | 🔴 Nikdy v kódu. Čte se přes `utils/config.py`. |
+
+⚠️ **Chybějící brankář je tvrdá chyba** (`MissingGoalies`, `ValueError`
+v `FeatureBuilder.is_backup`), ne tichá jednička. Bez té pojistky by
+`opp_backup_goalie` vyšlo 1 u všech zápasů a nic by to neohlásilo.
+
+⚠️ **Zbytek `input.json` se generuje** — datum, oba týmy a `nhl_game_id`
+doplní `game_input.build()` z NHL API. Ručně zůstávají jen brankáři.
+Předchozí verze se odkládá do `input/archiv_inputs/`, aby šlo zpětně doložit,
+s jakým vstupem se ten den počítalo.
+
+---
+
+## 4. L0 — surová data
+
+**L0 je věrné zrcadlo svých zdrojů.** NHL ID se do tabulek z BetExploreru
+neukládá; párování patří až do L1 (`bx.map_to_nhl_ids()`).
+
+Tabulka níž je zároveň soupisem **celé databáze**, ať je klíč každé vrstvy
+na jednom místě:
+
+| tabulka | primární klíč | řádků | plní |
+|---|---|---|---|
+| `l0.game_list` | `game_id` — ⚠️ **kód BetExploreru**, ne NHL ID | 6 560 | `l0.vysledky()` |
+| `l0.game_advanced_stats` | `game_id` — NHL ID, jeden řádek na zápas | 6 560 | `l0.moneypuck()` |
+| `l0.goalie_tracker` | `(game_id, season, goalie_id)` — NHL ID | 26 238 | `l0.brankari()` |
+| `l0.bet_course_bookmaker` | `(betexplorer_match_id, goal_line, bookmaker)` | 138 783 | `l0.kurzy_historie()` |
+| `l0.odds_upcoming` | `(event_id, goal_line, bookmaker, captured_at)` | append-only | `upcoming_odds.store()` |
+| `l0.distance` | `id`, dvojice týmů | 496 | jednorázově |
+| `l1.games_features` | `game_id` — NHL ID | 6 560 × 81 | `l1_features.to_db()` |
+| `l2.team_lambda_predictions` | `(team, opponent, date, source)` | 233 | `DayRun.to_db()` |
+| `l2.valuation_bets` | `(game_date, home_team, away_team, goal_line, bet_side, source)` | evidence | `DayRun.to_db()` |
+| ~~`l0.bet_course`~~ | `bet_course_id` | 28 027 | 🔴 **nahrazená, ke smazání** |
+
+🔴 **Sloupec `game_id` znamená v každé tabulce něco jiného.** V `l0.game_list`
+je to **osmiznakový kód BetExploreru** (`OIB33zzB`), všude jinde **oficiální
+NHL ID** (`2025021223`). Join přes stejnojmenný sloupec by tedy nevrátil nic
+a vypadalo by to jako prázdná data, ne jako chyba. Převod dělá výhradně
+`bx.map_to_nhl_ids()`.
+
+### Klíče a párování
+
+```mermaid
+flowchart LR
+    BE["BetExplorer<br/>YumNlaCt<br/>osmiznakový kód z URL"]
+    NHLID["NHL ID<br/>2025021223<br/>bigint"]
+    BE -->|"bx.map_to_nhl_ids()<br/>podle skóre + datum 0 nebo +1 den"| NHLID
+    NHLID --> MPT["MoneyPuck<br/>l0.game_advanced_stats"]
+    NHLID --> GTT["NHL API<br/>l0.goalie_tracker"]
+    NHLID --> L1T["l1.games_features"]
+```
+
+🔴 **Datum se nikdy nesmí použít jako klíč ani jako jediný spojovací sloupec.**
+BetExplorer i OddsPortal renderují čas v zóně prohlížeče. Přesně na tom L2
+tiše přišla o kurzy 78 zápasů, a u OddsPortalu by se hrací den 29. 9. 2026
+rozpadl na dva (1 zápas + 4 zápasy).
+
+**Pravidlo párování je přesná rovnost, ne tolerance** (ověřeno na 6 560
+zápasech, nula výjimek):
+
+| značka skóre | MoneyPuck se rovná |
+|---|---|
+| bez značky | surovému skóre |
+| `AET` (po prodloužení) | **surovému** skóre |
+| `AfP` (po nájezdech) | **60minutovému** skóre |
+
+### `l0.odds_upcoming` je append-only
+
+| | |
+|---|---|
+| zápis | **jen změna** — `store()` porovná s posledním snímkem a shodné přeskočí |
+| čtení | `load()` přes `DISTINCT ON … ORDER BY captured_at DESC` = nejnovější |
+| rekonstrukce | `load(den, before=…)` řekne, co bylo vidět v době rozhodování |
+
+🔴 **`captured_at` se posílá jako TEXT.** `upsert_dataframe_to_postgres()`
+převádí datetime sloupce na `date`, takže timestamp by se usekl a celá
+append-only konstrukce by se tiše zhroutila na „jeden snímek na den".
+
+---
+
+## 5. L1 — featury nad historií
+
+Vstup jsou tři tabulky L0, výstup `l1.games_features` (81 sloupců, jeden
+řádek na zápas). Počítá se **jedna sezóna na běh** — rolling okna se přes
+hranici sezóny nepřenášejí.
+
+```mermaid
+flowchart TB
+    A["l0.game_list<br/>skóre, datum, match_id"] --> P["history.prepare_base()<br/>score_60min, normalizace týmů"]
+    B["l0.game_advanced_stats<br/>xG, corsi, high-danger"] --> M
+    P --> M["history.merge_sources()<br/>párování na NHL ID, validate=one_to_one"]
+    M --> W["history.team_game_rows()<br/>wide → long<br/>1 zápas = 2 řádky tým–zápas"]
+    W --> R["rolling_features()<br/>okna 5 a 10, shift(1), min_periods=w"]
+    W --> F["fatigue_features()<br/>rest_days, b2b, 3in4, travel_km"]
+    C["l0.goalie_tracker"] --> G["goalie_features()<br/>gl.main_goalie_at() k datu zápasu"]
+    D["l0.distance"] --> F
+    R --> K["combine()"]
+    F --> K
+    G --> K
+    K --> OUT["l1.games_features"]
+```
+
+🔴 **`history.team_game_rows()` je SDÍLENÁ s produkcí.** Wide→long byl kdysi
+zkopírovaný v L1 i v produkci (bajt v bajt, 1 246 znaků) — kopie se může
+rozejít a nic to neohlásí.
+
+🔴 **`gl.main_goalie_at()` počítá hlavního brankáře k DATU zápasu**, ne za
+celou sezónu. Sezónní argmax byl leakage: říjnový zápas věděl, kdo bude mít
+v dubnu nejvíc startů. Měnilo to ~11 % řádků a referenční ROI znatelně srazilo.
+
+⚠️ **Dvě pasti v názvech sloupců L1** (obojí ověřeno na celé tabulce):
+* `travel_diff_km` je `away − home`, ne `home − away` — opačně, než říká název.
+* `model_attack_def_mismatch_*` je **rozdíl**, ne interakce. Skutečný součin
+  dá 3,5× větší přínos; v modelu se proto dopočítává (`A*B`).
+
+---
+
+## 6. L2 — model, pravidlo, evidence
+
+### Model
+
+**Poisson GLM na úrovni tým–zápas**, cíl = góly týmu.
+`λ_total = λ_domácí + λ_hosté` → Poisson pmf → férové kurzy na liniích 3.5–8.5.
+
+Sada **K4, 11 featur** (`model/poisson_model_v1/feature_columns.json`):
+
+| živé z S0 (6) | přidané v K4 (5) |
+|---|---|
+| `team_x_goals_avg_5`, `is_home`, `opp_goals_against_avg_5`, `opp_x_goals_against_avg_5`, `opp_backup_goalie`, `team_b2b` | `team_high_danger_shots_avg_5`, `opp_high_danger_shots_against_avg_5`, `team_x_goals_avg_10`, `opp_x_goals_against_avg_10`, součin `team_x_goals_avg_5*opp_x_goals_against_avg_5` |
+
+⚠️ **Okno 10 má důsledek pro provoz:** dokud oba týmy nemají deset
+odehraných zápasů, `FeatureBuilder._last_n()` vrací `None`, featura je NaN
+a **predikce neexistuje**. První sázky sezóny proto padnou až koncem října.
+
+### Výběrové pravidlo
+
+Dvoukrokové, a oba kroky míří na jinou věc:
+
+```
+krok 1 (ZÁPAS):  λ_total ≤ kvantil λ ze zápasů odehraných do PŘEDCHOZÍHO DNE
+                 téže sezóny — jeden práh na herní den, min. počet zápasů
+                 historie. Vybírá nízkoskórové zápasy.
+krok 2 (CENA):   jedna linie, jedna strana, edge nad prahem
+                 → nanejvýš jedna sázka na zápas
+```
+
+🔴 **Konkrétní hodnoty nejsou součástí repozitáře.** Žijí ve `strategy.yaml`,
+který ve verzování není; šablona je [`strategy.example.yaml`](../strategy.example.yaml).
+Bez něj proběhne sběr dat, featury i predikce λ — zastaví se až výběr sázek.
+
+Mechanika pravidla žije v `scripts/utils/betting.py` (`select_variant_a()`,
+`lambda_day_threshold()`, `lambda_threshold_at()`) — **odtud ji volá trénink
+i produkce**, aby se nemohly rozejít. Zmrazená referenční definice, která tu
+shodu hlídá řádek po řádku, je součástí privátní vrstvy.
+
+⚠️ **Poučení, které tvar pravidla určilo:** podmínka na `λ_total − goal_line`
+je podmínka na dvojici *zápas–linie*, kdežto patří na *zápas*. V původním
+pravidle uměla tiše vyloučit právě tu podmnožinu, kvůli které se sází —
+propuštěná a vyloučená množina byly disjunktní a vydělávala ta vyloučená.
+
+### Denní běh L2 — `DayRun`
+
+```mermaid
+flowchart TB
+    subgraph N["1 · načtení"]
+        A1["load_model()<br/>pkl + feature_columns.json"]
+        A2["load_input()<br/>input.json + assert_day_in_season()"]
+        A3["load_l0()<br/>history.team_game_rows()"]
+    end
+    subgraph P["2 · featury a λ"]
+        B1["build_features()<br/>FeatureBuilder.frame()"]
+        B2["predict()<br/>λ na tým → λ_total na zápas"]
+        B3["fair_odds()<br/>Poisson pmf, linie 3.5–8.5"]
+    end
+    subgraph T["3 · krok 1 pravidla"]
+        C1["threshold()<br/>λ odehraných zápasů z L1<br/>týmž modelem → kvantil"]
+    end
+    subgraph O["4 · kurzy a edge"]
+        D1["odds()<br/>upcoming_odds.fetch()"]
+        D2["evaluate()<br/>bt.best_odds + devig + edge"]
+    end
+    subgraph S["5 · krok 2 pravidla"]
+        E1["select()<br/>bt.select_variant_a()"]
+        E2["ticket()<br/>sázkový lístek"]
+    end
+    subgraph Z["6 · zápis"]
+        F1["to_db()<br/>valuation_bets + team_lambda_predictions"]
+    end
+    N --> P --> T --> O --> S --> Z
+```
+
+### Evidence sázek `l2.valuation_bets`
+
+| co | sloupce |
+|---|---|
+| klíč | `game_date`, `home_team`, `away_team`, `goal_line`, `bet_side`, `source` |
+| **proč se sázka doporučila** | `lambda_total`, `lam_thr`, `best_edge`, `model_prob`, `book_prob`, `odds`, `bookmaker`, `n_books`, `stake_czk` |
+| výsledek (doplní se později) | `nhl_game_id`, `total_goals_60`, `win`, `profit_czk`, `settled_at` |
+
+🔴 **Kurz a práh v okamžiku doporučení jsou NENÁVRATNÉ.** Kurz se do zápasu
+pohne a práh λ se den ode dne mění. Proto se zapisuje i sázka, která se
+nakonec třeba nepodá.
+
+⚠️ **`stake_czk` se ukládá jako hodnota**, ne odkaz na `bt.STAKE_CZK` — kdyby
+se konstanta změnila, staré řádky musí zůstat vyhodnocené původní částkou.
+
+---
+
+## 7. Denní běh — `python main.py`
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Obsluha
+    participant M as main.py
+    participant DB as PostgreSQL
+    participant W as Externí zdroje
+
+    rect rgb(232, 240, 254)
+    note over U,W: FÁZE 1 — priprava
+    U->>M: python main.py priprava
+    M->>W: vysledky · NHL API + BetExplorer
+    M->>DB: l0.game_list
+    M->>W: moneypuck · podmíněné stažení
+    M->>DB: l0.game_advanced_stats
+    M->>W: brankari · boxscore dohraných zápasů
+    M->>DB: l0.goalie_tracker
+    M->>DB: l1 · featury běžící sezóny
+    M->>DB: vyhodnoceni · doplnit výsledek starým sázkám
+    M->>U: monitoring · propad proti kroku 5
+    M->>W: kontrola · pokrytí proti NHL API
+    note over M: 🔴 díra v datech = běh KONČÍ
+    M->>U: vstup · šablona input.json
+    end
+
+    rect rgb(255, 244, 229)
+    note over U: ✋ RUČNÍ KROK
+    U->>U: doplnit brankáře do input/input.json
+    U->>M: python -m scripts.pipeline.game_input --check
+    end
+
+    rect rgb(230, 244, 234)
+    note over U,W: FÁZE 2 — sazky
+    U->>M: python main.py sazky
+    M->>W: kurzy z OddsPortalu
+    M->>DB: l0.odds_upcoming (append-only)
+    M->>DB: λ, edge, výběr varianty A
+    M->>DB: l2.valuation_bets
+    M->>U: 📄 sázkový lístek
+    end
+```
+
+**Devět kroků, dvě fáze, mezi nimi nutně ruční doplnění brankářů.**
+
+| # | krok | co dělá | fáze |
+|---|---|---|---|
+| 1 | `vysledky` | výsledky → `l0.game_list` — **musí být první** | priprava |
+| 2 | `moneypuck` | statistiky → `l0.game_advanced_stats` | priprava |
+| 3 | `brankari` | odchytané zápasy → `l0.goalie_tracker` | priprava |
+| 4 | `l1` | featury → `l1.games_features` | priprava |
+| 5 | `vyhodnoceni` | výsledek a zisk k dřívějším sázkám | priprava |
+| 6 | `monitoring` | propad proti očekávání z kroku 5 | priprava |
+| 7 | `kontrola` | pokrytí proti NHL API — 🔴 **při díře běh končí** | priprava |
+| 8 | `vstup` | šablona `input.json` | priprava |
+| 9 | `sazky` | kurzy + predikce + lístek | sazky |
+| — | `kurzy-historie` | ⚠️ **čtvrtletně**, `--only kurzy-historie` | rucne |
+
+🔴 **Pořadí není kosmetika.** Scrape kurzů čte `l0.game_list`, takže bez
+výsledků neví o včerejších zápasech; L1 potřebuje MoneyPuck i brankáře,
+jinak spočítá featury z kratší historie — **tiše**. Proto se po selhání
+kroku další **nespouštějí**.
+
+### Jak často to pouštět
+
+| období | jak často | proč |
+|---|---|---|
+| start sezóny → ~31. 10. | **stačí 1× týdně** | pravidlo v tom okně **nesází vůbec**; data jdou dohnat |
+| od ~1. 11. | **v den, kdy se chce sázet** | kvůli kurzům — ty se zpětně stáhnout nedají |
+
+---
+
+## 8. Výstupy
+
+| výstup | kde | kdo ho vyrábí |
+|---|---|---|
+| 📄 **sázkový lístek** | výpis na konzoli / buňka notebooku | `DayRun.ticket()` |
+| **evidence sázek** | `l2.valuation_bets` | `DayRun.to_db()`, doplní `settlement` |
+| **audit predikcí** | `l2.team_lambda_predictions` | `DayRun.to_db()` — λ i všech 11 featur |
+| **monitoring** | výpis | `monitoring.report()` |
+| **zpráva o pokrytí** | výpis, exit kód | `check_coverage.py` |
+| **archiv vstupů** | `input/archiv_inputs/input_YYYY-MM-DD.json` | `game_input.write()` |
+| **reprodukce pravidla** | konzole | privátní vrstva (není v repozitáři) |
+
+---
+
+## 9. Kontroly — co hlídá co
+
+```mermaid
+flowchart LR
+    subgraph CA["scripts/check_all.py — jeden příkaz, jeden exit kód"]
+        K1["pokryti<br/>nechybí zápas?"]
+        K2["trhy<br/>nemíchají se dva trhy?"]
+        K3["produkce<br/>= L1 a = backtest?"]
+        K4["dokumentace<br/>API.md = kód?"]
+        K5["pravidlo<br/>zapsané číslo sedí?"]
+        K6["stara-cesta<br/>nerozbila se?"]
+    end
+    K1 -->|"proti"| S1["NHL API<br/>rozdíl množin ID"]
+    K2 -->|"proti"| S2["overround nejlepšího<br/>kurzu pod 1"]
+    K3 -->|"proti"| S3["l1.games_features<br/>+ ast: notebooky tenké"]
+    K4 -->|"proti"| S4["docstringy v kódu"]
+    K5 -->|"proti"| S5["zmrazená definice<br/>(privátní vrstva)"]
+    K6 -->|"proti"| S6["zapsaná čísla<br/>v REGRESE"]
+```
+
+🔴 **Při selhání se sada NEPŘERUŠÍ** — opak `main.py`. Kdo pustí kontroly,
+chce vědět, co všechno je rozbité, ne co se rozbilo první.
+
+⚠️ **Monitoring v té sadě schválně není.** Kontroly odpovídají na „počítá se
+to správně", monitoring na „jak si vedeme" — prohraná série není vada.
+
+| příkaz | co ověří |
+|---|---|
+| `python scripts/check_all.py` | **všechno najednou, ~27 s** — tohle pustit před sázením |
+| `python scripts/check_coverage.py --strict` | pro sezónu nechybí žádný zápas |
+| `python scripts/check_production_v1.py` | produkce = L1, práh = backtest, notebooky tenké |
+| `python scripts/gen_api_docs.py --check` | `docs/API.md` odpovídá kódu |
+| `python -m scripts.pipeline.monitoring` | propad proti očekávanému rozdělení |
+
+---
+
+## 10. Kde co žije — jediný zdroj pravdy
+
+Tabulka existuje proto, že v tomhle projektu se kopie rozešly už **třikrát**
+a ani jednou to nic neohlásilo.
+
+| rozhodnutí | jediné místo | kdo volá |
+|---|---|---|
+| která sezóna běží | `pipeline/season.py` | L0, L1, produkce, kontroly |
+| wide → long | `history.team_game_rows()` | L1 i produkce |
+| hlavní brankář k datu | `utils/goalies.py` | L1 i produkce |
+| nejlepší kurz | `bt.best_odds()` | backtest i produkce |
+| pravděpodobnosti gólů | `bt.goal_probs()` | trénink i produkce |
+| výběrové pravidlo | `bt.select_variant_a()` + `strategy.yaml` | trénink i produkce |
+| práh λ | `bt.lambda_day_threshold()` / `lambda_threshold_at()` | backtest i produkce |
+| losování pro simulace | `scripts.utils.simulation` | volba jednotky i monitoring |
+| přístup k DB | `utils/config.py` | všechno |
+| zápis do DB | `utils/db_upsert.py` | všechno |
+
+### Notebooky vs. `.py`
+
+🔴 **„1:1" znamená TÁŽ VOLANÁ FUNKCE, ne dvě kopie kódu.** Notebooky ve
+`scripts/prototypes/` jsou tenké volající — jedna buňka = jeden krok.
+Hlídá to `check_production_v1.py`, který notebook rozebere přes `ast`
+a zařve, když v něm najde definici funkce, cyklus nebo větvení.
+
+| notebook | bylo řádků kódu | je příkazů |
+|---|---|---|
+| `L0_Scrapping_list_of_games` | 77 | 9 |
+| `L0_moneypuck_data` | 68 | 9 |
+| `L0_goalies_nhl_api` | 76 | 9 |
+| `L0_Scrapping_bet_course` | 51 | 13 |
+| `L1_transformation_history` | 296 | 24 |
+| `v1_L2_production_prediction` | 419 | 16 |
+
+⚠️ Tréninkový notebook a `baseline_*` v seznamu nejsou — první je výzkum,
+druhé regresní kontrola staré cesty. Ani jeden není v produkci.
+
+---
+
+## 11. Invarianty — co se nesmí porušit
+
+| # | pravidlo | co se stane, když se poruší |
+|---|---|---|
+| 1 | 🔴 **Trh je 60 minut** | vypořádání včetně prodloužení edge prakticky zlikviduje |
+| 2 | 🔴 **Datum není klíč** | tiché ztráty kurzů; rozpadlý hrací den |
+| 3 | 🔴 **Featury počítá jedna funkce pro trénink i produkci** | model dostane jiné vstupy, než na jakých se učil |
+| 4 | 🔴 **Práh λ se počítá po DNECH, leak-free** | backtest a produkce se rozejdou |
+| 5 | 🔴 **Kontaminované Betano 2023/24 zůstává filtrované** | kritérium go/no-go vyjde falešně splněné |
+| 6 | 🔴 **Chybějící brankář je tvrdá chyba** | `opp_backup_goalie` = 1 u všech zápasů, tiše |
+| 7 | 🔴 **Přihlašovací údaje jen z `.env`** | únik při prvním commitu |
+| 8 | ⚠️ **`captured_at` se posílá jako text** | append-only se zhroutí na jeden snímek denně |
+| 9 | ⚠️ **SQL v migracích jen v ASCII** | `UnicodeEncodeError`, rollback transakce |
+| 10 | ⚠️ **Sázka se během sezóny nemění** | ploché sázení přestane být ploché |
+| 11 | ⚠️ **`l0.game_list.game_id` je kód BetExploreru, ne NHL ID** | join přes stejnojmenný sloupec vrátí prázdno a bude to vypadat jako chybějící data |
+
+---
+
+## 12. Co ještě nikdy neběželo naživo
+
+🔴 **Cesta „kurzy → sázkový lístek" na ostrém hracím dni.** Každý článek je
+ověřený zvlášť (featury proti L1 na 524 800 hodnotách, práh proti backtestu
+na 146 dnech, vyhodnocení proti `bt.settle()` na 80 sázkách, načtení kurzů
+ostrým během na zahajovacím dni), ale celý řetězec ne — mimo sezónu nemá L1
+data nové sezóny a brankáři se dopředu nevědí.
+
+Projít při prvním sázení; checklist je v `CLAUDE.md`, sekce
+„Ověření dopředné predikce naživo".

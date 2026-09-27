@@ -1,0 +1,141 @@
+# Parametry běhu projektu.
+#
+# Sem patří všechno, co se dnes zadává natvrdo do notebooků a co se čas od času
+# mění: rozsahy, prahy, tempo scrapu. Přihlašovací údaje sem NEPATŘÍ — ty žijí
+# v `.env`, který není ve verzování. Tenhle soubor ve verzování být má, protože
+# změna kteréhokoli čísla níž mění výsledky a musí být vidět v diffu.
+#
+# Čte se přes `scripts.utils.config.get_settings()`.
+#
+# Pokrývá scrape kurzů, výsledků a OddsPortal. ✅ Zbytek natvrdo zadaných
+# parametrů je od 17. 9. 2026 vyřešený jinak, ne přesunem sem:
+#   * sezóna     → `scripts/pipeline/season.py` (odvozuje se z data)
+#   * `gameDate` → `gl.games_to_track()` (inkrementální okno)
+#   * URL zápasů → `op.fetch_upcoming()` (jedním dotazem z přehledu ligy)
+# 🔴 Sezóna sem SCHVÁLNĚ nepatří: přes práh λ mění výsledek, takže by šlo
+# pustit produkci s jinou sezónou než backtest, aniž by to bylo poznat.
+#
+# Výběrová pravidla value bets (linie, min. edge, model_vs_line) tu SCHVÁLNĚ
+# nejsou. Zůstávají v `scripts/utils/betting.py`, protože trénink i produkce
+# je musí mít prokazatelně stejná; konfigurační soubor by umožnil pustit
+# backtest s jinými prahy než produkci, aniž by to bylo z kódu poznat.
+
+scrape:
+  # Gólové linie, které se ukládají do databáze.
+  #
+  # Endpoint vrací kurzy na všech liniích od 1.5 do 12.5 jedním dotazem, takže
+  # tenhle filtr NEšetří zdroj — uplatní se až po stažení. Šetří místo v DB
+  # a drží tabulku u toho, na co se reálně sází. Krajní linie (9.0+) kotuje
+  # často jen jedna sázkovka, takže „maximum" z nich stejně není maximum.
+  goal_lines: [3.5, 4.5, 5.5, 6.5, 7.5, 8.5]
+
+  # Kolik dnů zpět znovu stahovat zápasy, které v databázi už jsou.
+  #
+  # Kurzy odehraného zápasu se po čase přestanou měnit, ale sázkovky je kolem
+  # zápasu ještě dokotovávají a BetExplorer je dosypává se zpožděním. Tohle okno
+  # je pojistka proti tomu, aby se zachytil stav "před dokotováním" a už se
+  # nikdy neopravil. Zápasy starší než tenhle limit se úmyslně neptají znovu.
+  #
+  # Při ~7,3 zápasu denně to dělá ~15 dotazů na běh, tedy asi 10 sekund.
+  # Jestli je okno vůbec potřeba, se zatím neví — scraper proto při každém
+  # opakovaném stažení vypíše, kolik kurzů se SKUTEČNĚ změnilo. Když se za
+  # měsíc provozu neukáže ani jedna změna, dá se tohle číslo snížit na 1 nebo 0
+  # a bude to podložené měřením, ne odhadem.
+  days_back: 2
+
+  # Prodleva mezi dotazy v sekundách. Odpovídá tempu člověka proklikávajícího
+  # stránky. Snižovat nemá smysl: endpoint je za CDN s TTL 600 s, takže rychlejší
+  # dotazování vrátí tytéž bajty.
+  delay_s: 0.7
+
+  # Kolik pokusů na jeden zápas, než se prohlásí za nestažený.
+  tries: 3
+
+# Stahování výsledků odehraných zápasů (L0_Scrapping_list_of_games).
+#
+# Zdroje jsou dva a každý dodává něco jiného:
+#   * NHL API   — které zápasy patří do základní části (gameType == 2), datum
+#                 a skóre. Oficiální zdroj, žádný robots.txt, žádné parsování HTML.
+#   * BetExplorer — pouze `betexplorer_match_id`, osmiznakový kód z URL. Ten je
+#                 primárním klíčem l0.game_list i spojovacím klíčem na kurzy,
+#                 NHL API ho nezná a odvodit se nedá.
+#
+# Do 1. 9. 2026 se seznam bral z `?stage=<id>&month=all`, což robots.txt
+# BetExploreru zakazuje. Nově se bere z čisté cesty /hockey/usa/nhl/results/
+# — jeden dotaz denně, žádný query parametr.
+results:
+  # Kolik dnů zpět kontrolovat v NHL API.
+  #
+  # Okno má obě meze a navíc se automaticky roztáhne až k poslednímu zápasu
+  # v l0.game_list, takže několikadenní výpadek běhu se dožene sám. Tři dny
+  # jsou pojistka proti tomu, aby se zápas dohraný po půlnoci SEČ minul.
+  #
+  # Pozor na strop z druhé strany: BetExplorer na čisté cestě vrací jen
+  # posledních ~82 zápasů, což je zhruba 10 herních dnů (v hustém programu
+  # o 15–16 zápasech denně jen 5–6). Delší výpadek už tudy dohnat nejde
+  # a řeší ho `bx.fetch_team_results()` nebo jednorázový backfill.
+  days_back: 3
+
+  # Prodleva mezi dotazy na NHL API. Je to oficiální API bez robots.txt
+  # a denní běh je 1–4 dotazy, takže jde spíš o slušnost než o nutnost.
+  nhl_api_delay_s: 0.3
+
+# Stahování MoneyPuck CSV (L0_moneypuck_data).
+#
+# Soubor má ~126 MB a dosud se stahoval ručně z prohlížeče — nikdo tedy nevěděl,
+# jak je starý (4. 9. 2026 byl na disku výtisk z 18. 4., zdroj z 15. 6.).
+# Ověřeno 4. 9. 2026: zdroj posílá `Last-Modified` a na `If-Modified-Since`
+# odpovídá **304 s nulovou délkou těla**, takže opakovaný běh nic nestahuje.
+# (`ETag` posílá taky, ale je weak a s příponou `-gzip`; na `If-None-Match`
+# server odpoví 200 a pošle celých 126 MB → nepoužívá se.)
+#
+# Parametr tu žádný není schválně: `moneypuck.download()` se smí volat každý
+# běh, protože nezměněný zdroj stojí 0,3 s a nula stažených bajtů. Práh typu
+# „ptej se nejvýš jednou denně" by musel prahovat čas poslední kontroly, ale
+# jediné, co je na disku k dispozici, je čas dat ze serveru — to je něco jiného.
+
+# Kurzy nadcházejících zápasů z OddsPortalu (baseline_L2_production_prediction).
+#
+# ⚠️ Prověřeno živě 4. 9. 2026, protože se OddsPortal mezitím přepsal a starý
+# scraper přestal fungovat:
+#   * `data-testid` selektory z notebooku na stránce **už vůbec nejsou**
+#     (0 výskytů) — mířily na `over-under-collapsed-row` a `odd-container-default`
+#   * název trhu ve fragmentu URL je dnes `O/U`, ne `over-under`
+#   * tabulka se naplní teprve po **kliknutí na záložku Over/Under**; samotný
+#     fragment v URL při prvním načtení nestačí
+#
+# Naměřeno na 66 dvojicích kurzů (fotbal 34 + NHL 32): hodnota ve sbaleném
+# řádku je **maximum přes sázkovky, na každé straně zvlášť** — 66/66 shoda
+# s maximem. Je to tedy totéž, co `bt.best_odds()` dělá nad BetExplorerem,
+# takže se historie a produkce v tomhle nerozcházejí.
+oddsportal:
+  # Scope (podzáložka) = který trh se odebírá. TOHLE JE NEJDRAŽŠÍ ČÍSLO
+  # V CELÉM SOUBORU — viz „Trh je 60 minut" v CLAUDE.md.
+  #
+  # Naměřeno na NHL zápase Buffalo–Montreal: `;2` = "Full Time" (60 minut),
+  # `;1` = "FT including OT". Z 11 společných linií mělo **9 odlišné kurzy**
+  # (např. 4.5: Full Time O=1.35/U=3.45, vč. prodloužení O=1.23/U=4.54).
+  # Záměna edge nezlikviduje nápadně — jen tiše.
+  scope_full_time: 2
+  scope_including_ot: 1
+
+  # Kolik sekund čekat na vykreslení tabulky. Je to Next.js SPA, kde se kurzy
+  # dotahují až po interakci, takže krátký timeout se projeví jako „zápas nemá
+  # kurzy", ne jako chyba.
+  wait_s: 45
+
+  # Prodleva mezi zápasy. Denní dávka je ≤ 16 zápasů (jeden hrací den),
+  # takže i s touhle pauzou je běh do minuty.
+  delay_s: 2.0
+
+  # Po kolika zápasech ZA SEBOU bez vypsaných kurzů se běh vzdá (0 = nikdy).
+  #
+  # Neúspěšný pokus není zadarmo: naměřeno 6. 9. 2026, že stránka zápasu stojí
+  # ~114 HTTP dotazů na jejich server a `wait_s` sekund čekání, ať kurzy má,
+  # nebo ne. Sázkovky přitom vypisují kurzy na celý herní den najednou, takže
+  # když je nemá první tři zápasy, nemá je ani zbylých třináct. Bez pojistky
+  # stál takový běh 16 plných načtení a ~24 minut za nulu dat.
+  #
+  # Tři, ne jeden: ojedinělý zápas se může nenačíst i z jiného důvodu
+  # (pomalá odpověď, překrytý prvek) a kvůli tomu se nemá zahodit celý den.
+  max_consecutive_misses: 3
