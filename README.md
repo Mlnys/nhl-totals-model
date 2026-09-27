@@ -86,9 +86,23 @@ Repozitář je **kostra projektu, ne jeho úplná záloha.**
 | **data** (`data/`, dumpy databáze) | znovu stažitelné, a jeden soubor má přes limit GitHubu |
 | **výzkum** — hledání featur, volba velikosti sázky, diagnostiky | popisuje, *jak* se k pravidlu došlo |
 
-**Co z toho plyne:** klon se nainstaluje, projde kontrolami a spočítá predikce
-λ, ale **nesestaví sázku**. Zastaví se na kroku výběru s hláškou, že chybí
-`strategy.yaml`. Je to záměr, ne nedodělek.
+**Co z toho plyne:** klon se nainstaluje a kontroly doběhnou, ale ty, které
+potřebují databázi, model nebo pravidlo, se **přeskočí** jako ⏭️ — ne selžou.
+S vlastní databází spočítá klon predikce λ, ale **nesestaví sázku**: zastaví
+se na kroku výběru s hláškou, že chybí `strategy.yaml`. Je to záměr, ne
+nedodělek.
+
+### ⚠️ Databázové schéma repozitář nestaví
+
+Migrace ve [`scripts/migrations/`](scripts/migrations) vytvoří jen tři
+tabulky (`l0.bet_course_bookmaker`, `l0.odds_upcoming`, `l2.valuation_bets`);
+zbylých šest vzniklo dřív, v prototypech, a DDL k nim v repozitáři **není**.
+`upsert_dataframe_to_postgres()` tabulky sám nezakládá — dělá `INSERT`, ne
+`CREATE`.
+
+Kdo tedy namíří klon na prázdný Postgres, dostane
+`relation "l0.game_list" does not exist`. Je to známá mezera, ne záhada;
+schéma se dá vytáhnout z běžící instance (`pg_dump --schema-only`).
 
 Tvar pravidla je popsaný v [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 a šablona konfigurace v [`strategy.example.yaml`](strategy.example.yaml) —

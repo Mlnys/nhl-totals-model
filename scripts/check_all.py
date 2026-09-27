@@ -29,11 +29,18 @@ Co se kontroluje a proti čemu
 `stara-cesta`         nerozbila se přidáním nového pravidla původní cesta?
 ====================  ====================================================
 
-⏭️ **Kontroly `pravidlo` a `stara-cesta` potřebují privátní vrstvu** (zmrazenou
-definici pravidla, která se nesdílí). V klonu bez ní se **přeskočí** — vypíšou
-se jako ⏭️ a exit kód to neovlivní. Je to tentýž vzor jako ``--offline``:
-„tohle tady nejde ověřit" je legitimní stav, jen se nesmí tvářit jako
-„ověřeno".
+⏭️ **Část kontrol potřebuje něco, co v repozitáři záměrně není** — zmrazenou
+definici pravidla, `.env` s přístupem k databázi nebo natrénovaný model.
+V čistém klonu se takové kontroly **přeskočí**: vypíšou se jako ⏭️ a exit kód
+to neovlivní. Je to tentýž vzor jako ``--offline``: „tohle tady nejde ověřit"
+je legitimní stav, jen se nesmí tvářit jako „ověřeno".
+
+🔴 **Chybějící předpoklad se nesmí zaměnit za rozbitý.** Když `.env` existuje
+a databáze přesto neodpoví, je to porucha a svítí červeně — jinak by tahle
+tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
+existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
+
+⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech sedm.
 
 ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -69,16 +76,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 PRESKOCENO = -1
 
 
-class ChybiPrivatniVrstva(RuntimeError):
+class ChybiPredpoklad(RuntimeError):
     """Kontrola potřebuje něco, co není součástí repozitáře.
 
-    Výběrové pravidlo a skripty, které ho hledaly, se nesdílejí — viz
-    `strategy.example.yaml`. Kontroly, které na nich stojí, se proto
-    v čistém klonu **přeskočí**, nespadnou.
+    Tři důvody, všechny legitimní a všechny **záměrné**:
 
-    Je to tentýž vzor jako ``--offline`` u kontrol chodících na síť:
-    „tohle tady nejde ověřit" je legitimní stav, jen se nesmí tvářit
-    jako „ověřeno".
+    ==================  ====================================================
+    privátní vrstva     výběrové pravidlo a skripty, které ho hledaly —
+                        viz `strategy.example.yaml`
+    `.env`              přihlašovací údaje k databázi se nesdílejí
+    `model/`            natrénovaný model je generovatelný, ne vstup
+    ==================  ====================================================
+
+    Kontroly, které na nich stojí, se proto v čistém klonu **přeskočí,
+    nespadnou**. Je to tentýž vzor jako ``--offline`` u kontrol chodících
+    na síť: „tohle tady nejde ověřit" je legitimní stav, jen se nesmí
+    tvářit jako „ověřeno".
+
+    🔴 **Chybějící předpoklad NENÍ totéž co rozbitý předpoklad.** Když
+    `.env` existuje a databáze přesto neodpoví, nebo když `model/` je na
+    místě a soubor v něm je poškozený, je to **skutečné selhání** a svítí
+    červeně — jinak by tahle tolerance uměla zamlčet výpadek v den, kdy se
+    sází. Rozlišuje se proto podle existence souboru, ne podle typu chyby.
     """
 
 
@@ -87,9 +106,37 @@ def _privatni(modul: str, co: str):
     try:
         return importlib.import_module(modul)
     except ImportError as exc:
-        raise ChybiPrivatniVrstva(
+        raise ChybiPredpoklad(
             f"{co} ({modul}) není v téhle instalaci — kontrola se nedá pustit"
         ) from exc
+
+
+def _vyzaduj_databazi() -> None:
+    """Zastaví kontrolu, když v projektu není `.env` s přístupem k databázi.
+
+    ⚠️ Kontroluje se **existence souboru**, ne to, jestli spojení naváže.
+    Nedostupná databáze při existujícím `.env` je porucha, kterou je potřeba
+    vidět červeně.
+    """
+    from scripts.utils.config import ENV_PATH
+
+    if not ENV_PATH.exists():
+        raise ChybiPredpoklad(
+            f"přístup k databázi ({ENV_PATH.name}) tu není — kontrola se nedá "
+            f"pustit; vytvořte ho podle .env.example")
+
+
+def _vyzaduj_model() -> None:
+    """Zastaví kontrolu, když v projektu není natrénovaný model.
+
+    ⚠️ Stejně jako u databáze: chybí-li celý adresář, je to očekávaný stav
+    klonu. Poškozený soubor uvnitř existujícího adresáře je porucha.
+    """
+    adresar = Path(__file__).resolve().parents[1] / "model"
+    if not adresar.is_dir():
+        raise ChybiPredpoklad(
+            "natrénovaný model (model/) tu není — je generovatelný, takže "
+            "se do repozitáře nedává; kontrola se nedá pustit")
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -97,7 +144,11 @@ def _privatni(modul: str, co: str):
 # ══════════════════════════════════════════════════════════════════════════
 
 def kontrola_pokryti() -> int:
-    """Pokrytí dat proti NHL API — rozdílem množin NHL ID."""
+    """Pokrytí dat proti NHL API — rozdílem množin NHL ID.
+
+    :raises ChybiPredpoklad: když v projektu není `.env` s přístupem k databázi
+    """
+    _vyzaduj_databazi()
     from scripts import check_coverage
     return check_coverage.main(["--strict"])
 
@@ -112,7 +163,11 @@ def kontrola_trhy() -> int:
 
     ⚠️ Kontaminované Betano se **nevyřazuje** — právě na něm se ověřuje, že
     kontrola pořád svítí. Pokud by přestala, neochrání nás ani příště.
+
+    :raises ChybiPredpoklad: když v projektu není `.env` s přístupem k databázi
     """
+    _vyzaduj_databazi()
+
     import pandas as pd
 
     from scripts.utils import betting as bt
@@ -169,7 +224,12 @@ def kontrola_dokumentace() -> int:
 
 
 def kontrola_produkce() -> int:
-    """Produkce = L1, produkční práh = backtestový, notebooky jsou tenké."""
+    """Produkce = L1, produkční práh = backtestový, notebooky jsou tenké.
+
+    :raises ChybiPredpoklad: když chybí natrénovaný model nebo `.env`
+    """
+    _vyzaduj_model()
+    _vyzaduj_databazi()
     from scripts import check_production_v1
     return check_production_v1.main([])
 
@@ -177,7 +237,7 @@ def kontrola_produkce() -> int:
 def kontrola_pravidlo() -> int:
     """Zmrazená definice pravidla dá zapsané číslo a shodne se s `betting.py`.
 
-    :raises ChybiPrivatniVrstva: když zmrazená definice není v téhle instalaci
+    :raises ChybiPredpoklad: když zmrazená definice není v téhle instalaci
     """
     variant_a = _privatni("scripts.variant_a", "zmrazená definice pravidla")
     return variant_a.main([])
@@ -192,7 +252,7 @@ def kontrola_leak() -> int:
 def kontrola_stara_cesta() -> int:
     """Původní cesta výpočtu se přidáním nového pravidla nerozbila.
 
-    :raises ChybiPrivatniVrstva: když vyhodnocovací skript není k dispozici
+    :raises ChybiPredpoklad: když vyhodnocovací skript není k dispozici
     """
     evaluate_model = _privatni("scripts.evaluate_model",
                                "vyhodnocení původní cesty")
@@ -259,7 +319,7 @@ def spust(kontroly: list[Kontrola]) -> int:
         try:
             rc = k.fn()
             chyba = ""
-        except ChybiPrivatniVrstva as exc:
+        except ChybiPredpoklad as exc:
             rc, chyba = PRESKOCENO, str(exc)
             print(f"⏭️  přeskočeno: {chyba}")
         except Exception as exc:  # noqa: BLE001
@@ -281,8 +341,10 @@ def spust(kontroly: list[Kontrola]) -> int:
 
     if preskocene:
         print(f"\n⏭️  Přeskočeno: {', '.join(k.jmeno for k in preskocene)} — "
-              "tyhle kontroly potřebují privátní vrstvu s pravidlem, která "
-              "není součástí repozitáře.")
+              "tyhle kontroly potřebují něco, co v repozitáři záměrně není "
+              "(pravidlo, přístup k databázi nebo natrénovaný model).")
+        print("   Není to závada: v čistém klonu je to očekávaný stav, "
+              "popsaný v README.")
 
     if spatne:
         jmena = ", ".join(k.jmeno for k in spatne)

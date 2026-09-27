@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 298 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -3498,11 +3498,18 @@ Rozsah: **34 modulů, 298 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > `stara-cesta`         nerozbila se přidáním nového pravidla původní cesta?
 > ====================  ====================================================
 >
-> ⏭️ **Kontroly `pravidlo` a `stara-cesta` potřebují privátní vrstvu** (zmrazenou
-> definici pravidla, která se nesdílí). V klonu bez ní se **přeskočí** — vypíšou
-> se jako ⏭️ a exit kód to neovlivní. Je to tentýž vzor jako ``--offline``:
-> „tohle tady nejde ověřit" je legitimní stav, jen se nesmí tvářit jako
-> „ověřeno".
+> ⏭️ **Část kontrol potřebuje něco, co v repozitáři záměrně není** — zmrazenou
+> definici pravidla, `.env` s přístupem k databázi nebo natrénovaný model.
+> V čistém klonu se takové kontroly **přeskočí**: vypíšou se jako ⏭️ a exit kód
+> to neovlivní. Je to tentýž vzor jako ``--offline``: „tohle tady nejde ověřit"
+> je legitimní stav, jen se nesmí tvářit jako „ověřeno".
+>
+> 🔴 **Chybějící předpoklad se nesmí zaměnit za rozbitý.** Když `.env` existuje
+> a databáze přesto neodpoví, je to porucha a svítí červeně — jinak by tahle
+> tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
+> existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
+>
+> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech sedm.
 >
 > ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 > Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -3527,25 +3534,54 @@ Rozsah: **34 modulů, 298 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `KONTROLY` | `[Kontrola('pokryti', 'pokrytí dat proti NHL API — nechybí zápas?', kontrola_pokryti, True), Kontrola('trhy'…` |
 | `PODLE_JMENA` | `{k.jmeno: k for k in KONTROLY}` |
 
-#### class `ChybiPrivatniVrstva(RuntimeError)`
+#### class `ChybiPredpoklad(RuntimeError)`
 
 > Kontrola potřebuje něco, co není součástí repozitáře.
 >
-> Výběrové pravidlo a skripty, které ho hledaly, se nesdílejí — viz
-> `strategy.example.yaml`. Kontroly, které na nich stojí, se proto
-> v čistém klonu **přeskočí**, nespadnou.
+> Tři důvody, všechny legitimní a všechny **záměrné**:
 >
-> Je to tentýž vzor jako ``--offline`` u kontrol chodících na síť:
-> „tohle tady nejde ověřit" je legitimní stav, jen se nesmí tvářit
-> jako „ověřeno".
+> ==================  ====================================================
+> privátní vrstva     výběrové pravidlo a skripty, které ho hledaly —
+>                     viz `strategy.example.yaml`
+> `.env`              přihlašovací údaje k databázi se nesdílejí
+> `model/`            natrénovaný model je generovatelný, ne vstup
+> ==================  ====================================================
+>
+> Kontroly, které na nich stojí, se proto v čistém klonu **přeskočí,
+> nespadnou**. Je to tentýž vzor jako ``--offline`` u kontrol chodících
+> na síť: „tohle tady nejde ověřit" je legitimní stav, jen se nesmí
+> tvářit jako „ověřeno".
+>
+> 🔴 **Chybějící předpoklad NENÍ totéž co rozbitý předpoklad.** Když
+> `.env` existuje a databáze přesto neodpoví, nebo když `model/` je na
+> místě a soubor v něm je poškozený, je to **skutečné selhání** a svítí
+> červeně — jinak by tahle tolerance uměla zamlčet výpadek v den, kdy se
+> sází. Rozlišuje se proto podle existence souboru, ne podle typu chyby.
 
 #### `_privatni(modul: str, co: str)` *(soukromá)*
 
 > Naimportuje modul z privátní vrstvy, nebo srozumitelně vysvětlí, že chybí.
 
+#### `_vyzaduj_databazi() -> None` *(soukromá)*
+
+> Zastaví kontrolu, když v projektu není `.env` s přístupem k databázi.
+>
+> ⚠️ Kontroluje se **existence souboru**, ne to, jestli spojení naváže.
+> Nedostupná databáze při existujícím `.env` je porucha, kterou je potřeba
+> vidět červeně.
+
+#### `_vyzaduj_model() -> None` *(soukromá)*
+
+> Zastaví kontrolu, když v projektu není natrénovaný model.
+>
+> ⚠️ Stejně jako u databáze: chybí-li celý adresář, je to očekávaný stav
+> klonu. Poškozený soubor uvnitř existujícího adresáře je porucha.
+
 #### `kontrola_pokryti() -> int`
 
 > Pokrytí dat proti NHL API — rozdílem množin NHL ID.
+>
+> :raises ChybiPredpoklad: když v projektu není `.env` s přístupem k databázi
 
 #### `kontrola_trhy() -> int`
 
@@ -3558,6 +3594,8 @@ Rozsah: **34 modulů, 298 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > ⚠️ Kontaminované Betano se **nevyřazuje** — právě na něm se ověřuje, že
 > kontrola pořád svítí. Pokud by přestala, neochrání nás ani příště.
+>
+> :raises ChybiPredpoklad: když v projektu není `.env` s přístupem k databázi
 
 #### `kontrola_dokumentace() -> int`
 
@@ -3572,12 +3610,14 @@ Rozsah: **34 modulů, 298 funkcí a metod**. Architekturu a tok dat popisuje [AR
 #### `kontrola_produkce() -> int`
 
 > Produkce = L1, produkční práh = backtestový, notebooky jsou tenké.
+>
+> :raises ChybiPredpoklad: když chybí natrénovaný model nebo `.env`
 
 #### `kontrola_pravidlo() -> int`
 
 > Zmrazená definice pravidla dá zapsané číslo a shodne se s `betting.py`.
 >
-> :raises ChybiPrivatniVrstva: když zmrazená definice není v téhle instalaci
+> :raises ChybiPredpoklad: když zmrazená definice není v téhle instalaci
 
 #### `kontrola_leak() -> int`
 
@@ -3587,7 +3627,7 @@ Rozsah: **34 modulů, 298 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 > Původní cesta výpočtu se přidáním nového pravidla nerozbila.
 >
-> :raises ChybiPrivatniVrstva: když vyhodnocovací skript není k dispozici
+> :raises ChybiPredpoklad: když vyhodnocovací skript není k dispozici
 
 #### class `Kontrola`
 
