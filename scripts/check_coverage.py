@@ -39,6 +39,13 @@ sype CSV po dávkách, BetExplorer kurzy dokotovává. Chybějící včerejší 
 proto normální stav, chybějící zápas z minulého týdne je chyba. Skript to
 proto rozlišuje a jako problém hlásí **jen díry starší než `--lag` dnů**.
 Bez toho by kontrola svítila červeně pořád a přestalo by se na ni koukat.
+
+⏳ **Ne každá vrstva blokuje sázení.** Kurzy odehraných zápasů
+(`l0.bet_course_bookmaker`) jsou jen vstupem budoucích backtestů a stahují se
+čtvrtletně, takže díra v nich je v denním provozu očekávaný stav. Hlásí se
+(⏳), ale do exit kódu ``--strict`` se nepočítá — jinak by kontrola zastavila
+každý denní běh zhruba dva dny po startu sezóny, a to kvůli vrstvě, na které
+sázka vůbec nestojí. Tentýž princip jako ``blokuje`` v `check_all.py`.
 """
 
 from __future__ import annotations
@@ -76,6 +83,11 @@ class Nalez:
     """Výsledek kontroly jedné vrstvy.
 
     ``chybi`` je seznam trojic ``(nhl_game_id, datum, je_cerstve)``.
+
+    ``blokuje`` říká, jestli díra v téhle vrstvě znamená **nesázet**. Většina
+    vrstev ano — featury i práh λ se počítají z nich. Kurzy odehraných zápasů
+    ne: jsou jen vstupem budoucích backtestů a stahují se čtvrtletně, takže
+    díra v nich je v denním provozu očekávaný stav. Viz :func:`shrnuti`.
     """
 
     vrstva: str
@@ -84,6 +96,7 @@ class Nalez:
     chybi: list = field(default_factory=list)
     poznamka: str = ""
     jak_dohnat: str = ""
+    blokuje: bool = True
 
     @property
     def stare(self) -> list:
@@ -197,10 +210,18 @@ def zkontroluj_podle_nhl_id(engine, pravda: pd.DataFrame, season: str,
 
 def zkontroluj_kurzy_historie(engine, paired: pd.DataFrame, season: str,
                               lag_od: date) -> Nalez:
-    """Kolik odehraných zápasů má v `l0.bet_course_bookmaker` kurzy."""
+    """Kolik odehraných zápasů má v `l0.bet_course_bookmaker` kurzy.
+
+    ⏳ **Sázení neblokuje.** Kurzy odehraných zápasů jsou výhradně vstupem
+    budoucích backtestů a stahují se čtvrtletně (`python main.py --only
+    kurzy-historie`), ne denně. Do 29. 9. 2026 se jejich díra počítala do
+    exit kódu ``--strict`` — a protože čtvrtletní dávka z definice zaostává,
+    zastavila by kontrola každý denní běh zhruba dva dny po startu sezóny.
+    """
     if paired.empty:
         return Nalez("l0.bet_course_bookmaker", 0, 0,
-                     poznamka="není proti čemu měřit — `game_list` je prázdný")
+                     poznamka="není proti čemu měřit — `game_list` je prázdný",
+                     blokuje=False)
 
     kurzy = pd.read_sql(
         "select betexplorer_match_id, count(distinct bookmaker) as n_books "
@@ -222,7 +243,8 @@ def zkontroluj_kurzy_historie(engine, paired: pd.DataFrame, season: str,
     return Nalez("l0.bet_course_bookmaker", len(paired), len(s_kurzy & set(
         paired["betexplorer_match_id"])),
         _stare_a_cerstve(chybejici, lag_od), poznamka=poznamka,
-        jak_dohnat="`python main.py --only kurzy-historie` (čtvrtletní dávka)")
+        jak_dohnat="`python main.py --only kurzy-historie` (čtvrtletní dávka)",
+        blokuje=False)
 
 
 def zkontroluj_l1(engine, pravda: pd.DataFrame, season: str, lag_od: date,
@@ -246,13 +268,18 @@ def zkontroluj_l1(engine, pravda: pd.DataFrame, season: str, lag_od: date,
 
 
 def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
-    """Má nejbližší hrací den stažené kurzy? (jen informativně)"""
+    """Má nejbližší hrací den stažené kurzy? (jen informativně)
+
+    Proto ``blokuje=False``: v přípravě ještě kurzy stažené být nemusí,
+    stahuje je až `sazky`.
+    """
     from scripts.pipeline import upcoming_odds as uo
 
     den = uo.next_game_day()
     if den is None:
         return Nalez("l0.odds_upcoming", 0, 0,
-                     poznamka="v nejbližších 10 dnech není zápas základní části")
+                     poznamka="v nejbližších 10 dnech není zápas základní části",
+                     blokuje=False)
 
     sched = uo.schedule(den)
     try:
@@ -260,7 +287,8 @@ def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
     except Exception as exc:  # noqa: BLE001
         return Nalez("l0.odds_upcoming", len(sched), 0,
                      poznamka=f"⚠️ tabulka nejde přečíst: {exc}",
-                     jak_dohnat="`python -m scripts.migrations.0003_odds_upcoming`")
+                     jak_dohnat="`python -m scripts.migrations.0003_odds_upcoming`",
+                     blokuje=False)
 
     mame = ulozene["event_id"].nunique() if not ulozene.empty else 0
     poznamka = f"nejbližší hrací den {den}"
@@ -268,7 +296,8 @@ def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
         poznamka += (f", poslední snímek "
                      f"{pd.to_datetime(ulozene['captured_at']).max()}")
     return Nalez("l0.odds_upcoming", len(sched), mame, poznamka=poznamka,
-                 jak_dohnat="stáhne se sám v `python main.py sazky`")
+                 jak_dohnat="stáhne se sám v `python main.py sazky`",
+                 blokuje=False)
 
 
 def zkontroluj_skore(paired: pd.DataFrame) -> Nalez:
@@ -328,39 +357,85 @@ def zkontroluj_moneypuck_stari() -> str:
 def vypis(nalezy: list[Nalez], lag: int) -> None:
     """Vytiskne tabulku nálezů: vrstva, kolik mělo být, kolik je, co chybí.
 
+    Vrstva, která sázení neblokuje, se při díře značí ⏳ místo 🔴 a místo
+    seznamu zápasů dostane jeden řádek — u čtvrtletní dávky kurzů by jinak
+    výpis rostl s každým dnem sezóny a přehlušil skutečné díry.
+
     :param lag: okno zpoždění ve dnech, jen do hlavičky výpisu
     """
     print(f"\n{'=' * 78}")
     print(f"{'vrstva':30} {'mělo být':>9} {'máme':>7} {'chybí':>7} {'z toho čerstvé':>15}")
     print("-" * 78)
     for n in nalezy:
-        znak = "✅" if n.ok else "🔴"
+        znak = "✅" if n.ok else ("🔴" if n.blokuje else "⏳")
         print(f"{znak} {n.vrstva:27} {n.melo_byt:9} {n.mame:7} "
               f"{len(n.chybi):7} {n.cerstve:15}")
     print("-" * 78)
     print(f"„čerstvé“ = z posledních {lag} dnů; zdroje mají zpoždění, "
           f"to není díra.")
+    if any(not n.ok and not n.blokuje for n in nalezy):
+        print("⏳ = vrstva, na které sázení nestojí — díra se hlásí, "
+              "ale exit kód neovlivní.")
 
     for n in nalezy:
         if n.poznamka:
             print(f"\n   {n.vrstva}: {n.poznamka}")
         stare = n.stare
-        if stare:
-            print(f"   🔴 {n.vrstva} — {len(stare)} chybějících mimo okno "
-                  f"zpoždění, nejstarší {min(x[1] for x in stare)}:")
-            for gid, d, _ in sorted(stare, key=lambda x: x[1])[:MAX_VYPIS]:
-                print(f"        {d}  {gid}")
-            if len(stare) > MAX_VYPIS:
-                print(f"        … a dalších {len(stare) - MAX_VYPIS}")
+        if not stare:
+            continue
+        nejstarsi = min(x[1] for x in stare)
+        if not n.blokuje:
+            print(f"   ⏳ {n.vrstva} — {len(stare)} zápasů zatím bez dat, "
+                  f"nejstarší {nejstarsi}; sázení to nebrání")
             if n.jak_dohnat:
                 print(f"      → dohnat: {n.jak_dohnat}")
+            continue
+        print(f"   🔴 {n.vrstva} — {len(stare)} chybějících mimo okno "
+              f"zpoždění, nejstarší {nejstarsi}:")
+        for gid, d, _ in sorted(stare, key=lambda x: x[1])[:MAX_VYPIS]:
+            print(f"        {d}  {gid}")
+        if len(stare) > MAX_VYPIS:
+            print(f"        … a dalších {len(stare) - MAX_VYPIS}")
+        if n.jak_dohnat:
+            print(f"      → dohnat: {n.jak_dohnat}")
+
+
+def shrnuti(nalezy: list[Nalez], *, strict: bool) -> int:
+    """Závěrečný verdikt a exit kód.
+
+    🔴 Do exit kódu se počítají **jen vrstvy, které blokují sázení**
+    (`Nalez.blokuje`). Díra ve čtvrtletní dávce kurzů odehraných zápasů je
+    v denním provozu očekávaná; kdyby se počítala, zastavila by ``--strict``
+    — a s ním `main.py` i `check_all.py` — každý běh zhruba dva dny po startu
+    sezóny.
+
+    Odděleno od :func:`main`, aby šlo rozhodovací pravidlo ověřit bez sítě
+    a bez databáze.
+
+    :returns: 1, když je ``strict`` a některá blokující vrstva má díru mimo
+        okno zpoždění; jinak 0
+    """
+    diry = sum(n.diry for n in nalezy if n.blokuje)
+    cekajici = sum(n.diry for n in nalezy if not n.blokuje)
+
+    print(f"\n{'=' * 78}")
+    if cekajici:
+        print(f"⏳ {cekajici} zápasů čeká ve vrstvách, na kterých sázení nestojí "
+              f"— exit kód to neovlivní.")
+    if diry:
+        print(f"🔴 {diry} chybějících zápasů mimo okno zpoždění — data nejsou úplná.")
+        return 1 if strict else 0
+    co = "vrstev, ze kterých se sází, " if cekajici else ""
+    print(f"✅ pokrytí {co}je úplné (mimo očekávané zpoždění zdrojů).")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI — viz docstring modulu.
 
-    :returns: 0 vždy, pokud není ``--strict``; s ním 1 při nalezené díře.
-        `main.py` ho volá se ``--strict`` a při nenulovém kódu běh zastaví.
+    :returns: 0 vždy, pokud není ``--strict``; s ním 1 při díře ve vrstvě,
+        která blokuje sázení (viz :func:`shrnuti`). `main.py` ho volá se
+        ``--strict`` a při nenulovém kódu běh zastaví.
     """
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -416,16 +491,7 @@ def main(argv: list[str] | None = None) -> int:
     vypis(nalezy, args.lag)
     print()
     print(zkontroluj_moneypuck_stari())
-
-    diry = sum(n.diry for n in nalezy)
-    print(f"\n{'=' * 78}")
-    if diry:
-        print(f"🔴 {diry} chybějících zápasů mimo okno zpoždění — data nejsou úplná.")
-        if args.strict:
-            return 1
-    else:
-        print("✅ pokrytí je úplné (mimo očekávané zpoždění zdrojů).")
-    return 0
+    return shrnuti(nalezy, strict=args.strict)
 
 
 if __name__ == "__main__":

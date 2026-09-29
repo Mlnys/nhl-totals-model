@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 304 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -2834,9 +2834,10 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `USER_AGENT` | `'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'` |
 | `SCOPE_FULL_TIME` | `2` |
 | `SCOPE_INCLUDING_OT` | `1` |
-| `SCOPE_LABELS` | `{SCOPE_FULL_TIME: 'Full Time', SCOPE_INCLUDING_OT: 'FT including OT'}` |
+| `SCOPE_LABELS` | `{'en': {SCOPE_FULL_TIME: 'Full Time', SCOPE_INCLUDING_OT: 'FT including OT'}, 'pl': {SCOPE_FULL_TIME: 'Regu…` |
 | `_MATCH_HREF_RE` | `re.compile('^/hockey/h2h/([a-z0-9-]+)-([A-Za-z0-9]{8})/([a-z0-9-]+)-([A-Za-z0-9]{8})/#([A-Za-z0-9]{8})$')` |
 | `_DATE_HDR_RE` | `re.compile('^\\d{2} [A-Z][a-z]{2} 20\\d{2}$')` |
+| `_REL_DATE_HDR_RE` | `re.compile('^(?:Yesterday\|Today\|Tomorrow), (\\d{1,2} [A-Z][a-z]{2})$')` |
 | `_TIME_RE` | `re.compile('^(\\d{2}:\\d{2})')` |
 | `_LINE_RE` | `re.compile('^Over/Under\\s*([+-]?[\\d.]+)$')` |
 | `_NUM_RE` | `re.compile('^\\d+\\.\\d+$')` |
@@ -2887,6 +2888,34 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > jako klíč ani jako jediný spojovací sloupec** — párovat přes NHL API na
 > dvojici týmů s posunem 0 nebo +1 den.
 
+#### `_date_header(text: str, today: date | None = None) -> tuple[bool, date | None]` *(soukromá)*
+
+> Je ``text`` hlavička skupiny zápasů, a na jaký den?
+>
+> Dva tvary: ``"01 Oct 2026"`` a v den zápasu ``"Today, 29 Sep"`` nebo
+> ``"Tomorrow, 30 Sep"``. Druhému chybí rok — doplní se tak, aby datum
+> leželo co nejblíž dnešku; jinak by „Tomorrow, 01 Jan" na Silvestra vyšlo
+> o rok zpátky.
+>
+> 🔴 Druhý tvar se do 29. 9. 2026 neznal: přehled se zkoušel jen na
+> zápasech víc než den dopředu. V první herní den pak dnešní zápasy neměly
+> datum a nespárovaly se s NHL API, takže se nestáhl žádný kurz. Vidět to
+> bylo jen proto, že `upcoming_odds.scrape()` bere seznam dne z NHL API
+> a hlásí, co na OddsPortalu nenašel.
+>
+> :returns: ``(False, None)``, když to hlavička není; ``(True, None)``, když
+>     je, ale datum nejde přečíst — zápasy pod ní se pak viditelně
+>     nespárují, místo aby tiše zdědily datum předchozí skupiny.
+
+#### `parse_upcoming(html: str, today: date | None = None) -> pd.DataFrame`
+
+> Přehled ligy (HTML) → seznam zápasů. Bez prohlížeče a bez sítě.
+>
+> Odděleno od :func:`fetch_upcoming`, aby šlo parsování ověřit na uložené
+> stránce — bez dalšího načtení cizího serveru.
+>
+> :param today: kvůli doplnění roku u hlaviček „Today, …"; ``None`` = dnes
+
 #### `pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame) -> pd.DataFrame`
 
 > Přiřadí zápasům z OddsPortalu jejich oficiální ``nhl_game_id``.
@@ -2922,6 +2951,14 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Fragment v URL sám nestačí: při prvním načtení se tabulka nenaplní, dokud
 > se na záložku neklikne. Proto se kliká a teprve pak se čte, jaký scope
 > stránka hlásí zpátky ve fragmentu.
+
+#### `_scope_language(html: str) -> str | None` *(soukromá)*
+
+> V jakém jazyce stránka nabízí **obě** podzáložky trhu, nebo ``None``.
+>
+> Hledá se **přesný text prvku**, ne podřetězec celé stránky. Polský popisek
+> základní doby je předponou popisku s prodloužením, takže prosté ``in``
+> by „našlo" základní dobu i na stránce, která nabízí jen tu s prodloužením.
 
 #### `fetch_over_under(d, match_url: str, *, goal_lines = None, scope: int = SCOPE_FULL_TIME, wait_s: int | None = None) -> pd.DataFrame`
 
@@ -3698,6 +3735,13 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > proto normální stav, chybějící zápas z minulého týdne je chyba. Skript to
 > proto rozlišuje a jako problém hlásí **jen díry starší než `--lag` dnů**.
 > Bez toho by kontrola svítila červeně pořád a přestalo by se na ni koukat.
+>
+> ⏳ **Ne každá vrstva blokuje sázení.** Kurzy odehraných zápasů
+> (`l0.bet_course_bookmaker`) jsou jen vstupem budoucích backtestů a stahují se
+> čtvrtletně, takže díra v nich je v denním provozu očekávaný stav. Hlásí se
+> (⏳), ale do exit kódu ``--strict`` se nepočítá — jinak by kontrola zastavila
+> každý denní běh zhruba dva dny po startu sezóny, a to kvůli vrstvě, na které
+> sázka vůbec nestojí. Tentýž princip jako ``blokuje`` v `check_all.py`.
 
 **Konstanty**
 
@@ -3712,6 +3756,11 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Výsledek kontroly jedné vrstvy.
 >
 > ``chybi`` je seznam trojic ``(nhl_game_id, datum, je_cerstve)``.
+>
+> ``blokuje`` říká, jestli díra v téhle vrstvě znamená **nesázet**. Většina
+> vrstev ano — featury i práh λ se počítají z nich. Kurzy odehraných zápasů
+> ne: jsou jen vstupem budoucích backtestů a stahují se čtvrtletně, takže
+> díra v nich je v denním provozu očekávaný stav. Viz :func:`shrnuti`.
 
 ##### `Nalez.stare(self) -> list`
 
@@ -3756,6 +3805,12 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 #### `zkontroluj_kurzy_historie(engine, paired: pd.DataFrame, season: str, lag_od: date) -> Nalez`
 
 > Kolik odehraných zápasů má v `l0.bet_course_bookmaker` kurzy.
+>
+> ⏳ **Sázení neblokuje.** Kurzy odehraných zápasů jsou výhradně vstupem
+> budoucích backtestů a stahují se čtvrtletně (`python main.py --only
+> kurzy-historie`), ne denně. Do 29. 9. 2026 se jejich díra počítala do
+> exit kódu ``--strict`` — a protože čtvrtletní dávka z definice zaostává,
+> zastavila by kontrola každý denní běh zhruba dva dny po startu sezóny.
 
 #### `zkontroluj_l1(engine, pravda: pd.DataFrame, season: str, lag_od: date, l0_hotovo: set) -> Nalez`
 
@@ -3768,6 +3823,9 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 #### `zkontroluj_kurzy_budouci(engine, season: str) -> Nalez`
 
 > Má nejbližší hrací den stažené kurzy? (jen informativně)
+>
+> Proto ``blokuje=False``: v přípravě ještě kurzy stažené být nemusí,
+> stahuje je až `sazky`.
 
 #### `zkontroluj_skore(paired: pd.DataFrame) -> Nalez`
 
@@ -3793,14 +3851,35 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 > Vytiskne tabulku nálezů: vrstva, kolik mělo být, kolik je, co chybí.
 >
+> Vrstva, která sázení neblokuje, se při díře značí ⏳ místo 🔴 a místo
+> seznamu zápasů dostane jeden řádek — u čtvrtletní dávky kurzů by jinak
+> výpis rostl s každým dnem sezóny a přehlušil skutečné díry.
+>
 > :param lag: okno zpoždění ve dnech, jen do hlavičky výpisu
+
+#### `shrnuti(nalezy: list[Nalez], *, strict: bool) -> int`
+
+> Závěrečný verdikt a exit kód.
+>
+> 🔴 Do exit kódu se počítají **jen vrstvy, které blokují sázení**
+> (`Nalez.blokuje`). Díra ve čtvrtletní dávce kurzů odehraných zápasů je
+> v denním provozu očekávaná; kdyby se počítala, zastavila by ``--strict``
+> — a s ním `main.py` i `check_all.py` — každý běh zhruba dva dny po startu
+> sezóny.
+>
+> Odděleno od :func:`main`, aby šlo rozhodovací pravidlo ověřit bez sítě
+> a bez databáze.
+>
+> :returns: 1, když je ``strict`` a některá blokující vrstva má díru mimo
+>     okno zpoždění; jinak 0
 
 #### `main(argv: list[str] | None = None) -> int`
 
 > CLI — viz docstring modulu.
 >
-> :returns: 0 vždy, pokud není ``--strict``; s ním 1 při nalezené díře.
->     `main.py` ho volá se ``--strict`` a při nenulovém kódu běh zastaví.
+> :returns: 0 vždy, pokud není ``--strict``; s ním 1 při díře ve vrstvě,
+>     která blokuje sázení (viz :func:`shrnuti`). `main.py` ho volá se
+>     ``--strict`` a při nenulovém kódu běh zastaví.
 
 
 ### `scripts/check_no_leak.py`
@@ -4203,4 +4282,4 @@ Rozsah: **34 modulů, 300 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-09-27.*
+*Vygenerováno `scripts/gen_api_docs.py` 2026-09-29.*

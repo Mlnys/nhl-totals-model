@@ -163,12 +163,25 @@ SCOPE_FULL_TIME = 2
 SCOPE_INCLUDING_OT = 1
 
 #: Popisky podzáložek, podle kterých se pozná, že stránka vůbec obě nabízí.
-SCOPE_LABELS = {SCOPE_FULL_TIME: "Full Time", SCOPE_INCLUDING_OT: "FT including OT"}
+#:
+#: **Po jazycích.** Naměřeno 29. 9. 2026: když session nezačne přehledem ligy,
+#: ukáže OddsPortal podzáložky polsky, přestože zbytek stránky je anglicky.
+#: Kontrola hledající jen „Full Time" pak hlásila `ScopeError` u správného
+#: trhu. Neznámý jazyk je dál `ScopeError` — nový popisek se musí ověřit,
+#: ne odhadnout.
+SCOPE_LABELS = {
+    "en": {SCOPE_FULL_TIME: "Full Time", SCOPE_INCLUDING_OT: "FT including OT"},
+    "pl": {SCOPE_FULL_TIME: "Regulaminowy czas gry (FT)",
+           SCOPE_INCLUDING_OT: "Regulaminowy czas gry (FT) z dogrywkami (OT)"},
+}
 
 _MATCH_HREF_RE = re.compile(
     r"^/hockey/h2h/([a-z0-9-]+)-([A-Za-z0-9]{8})/([a-z0-9-]+)-([A-Za-z0-9]{8})/#([A-Za-z0-9]{8})$"
 )
 _DATE_HDR_RE = re.compile(r"^\d{2} [A-Z][a-z]{2} 20\d{2}$")
+#: V den zápasu píše přehled místo data „Today, 29 Sep" / „Tomorrow, 30 Sep"
+#: — **bez roku**. Naměřeno 29. 9. 2026, první herní den sezóny.
+_REL_DATE_HDR_RE = re.compile(r"^(?:Yesterday|Today|Tomorrow), (\d{1,2} [A-Z][a-z]{2})$")
 _TIME_RE = re.compile(r"^(\d{2}:\d{2})")
 _LINE_RE = re.compile(r"^Over/Under\s*([+-]?[\d.]+)$")
 _NUM_RE = re.compile(r"^\d+\.\d+$")
@@ -282,15 +295,67 @@ def fetch_upcoming(d, url: str = NHL_URL, wait_s: int | None = None) -> pd.DataF
         d.execute_script("window.scrollBy(0, 2000);")
         time.sleep(1.2)
 
-    soup = BeautifulSoup(d.page_source, "html.parser")
-    rows, seen, current_date = [], set(), None
+    games = parse_upcoming(d.page_source)
+    if games.empty:
+        logger.info("OddsPortal: přehled ligy nevrátil žádný zápas (mimo sezónu?)")
+    return games
+
+
+def _date_header(text: str, today: date | None = None) -> tuple[bool, date | None]:
+    """Je ``text`` hlavička skupiny zápasů, a na jaký den?
+
+    Dva tvary: ``"01 Oct 2026"`` a v den zápasu ``"Today, 29 Sep"`` nebo
+    ``"Tomorrow, 30 Sep"``. Druhému chybí rok — doplní se tak, aby datum
+    leželo co nejblíž dnešku; jinak by „Tomorrow, 01 Jan" na Silvestra vyšlo
+    o rok zpátky.
+
+    🔴 Druhý tvar se do 29. 9. 2026 neznal: přehled se zkoušel jen na
+    zápasech víc než den dopředu. V první herní den pak dnešní zápasy neměly
+    datum a nespárovaly se s NHL API, takže se nestáhl žádný kurz. Vidět to
+    bylo jen proto, že `upcoming_odds.scrape()` bere seznam dne z NHL API
+    a hlásí, co na OddsPortalu nenašel.
+
+    :returns: ``(False, None)``, když to hlavička není; ``(True, None)``, když
+        je, ale datum nejde přečíst — zápasy pod ní se pak viditelně
+        nespárují, místo aby tiše zdědily datum předchozí skupiny.
+    """
+    if _DATE_HDR_RE.match(text):
+        try:
+            return True, datetime.strptime(text, "%d %b %Y").date()
+        except ValueError:
+            return True, None
+    m = _REL_DATE_HDR_RE.match(text)
+    if not m:
+        return False, None
+    today = today or date.today()
+    kandidati = []
+    for rok in (today.year - 1, today.year, today.year + 1):
+        with contextlib.suppress(ValueError):
+            kandidati.append(datetime.strptime(f"{m.group(1)} {rok}", "%d %b %Y").date())
+    if not kandidati:
+        return True, None
+    return True, min(kandidati, key=lambda d: abs((d - today).days))
+
+
+def parse_upcoming(html: str, today: date | None = None) -> pd.DataFrame:
+    """Přehled ligy (HTML) → seznam zápasů. Bez prohlížeče a bez sítě.
+
+    Odděleno od :func:`fetch_upcoming`, aby šlo parsování ověřit na uložené
+    stránce — bez dalšího načtení cizího serveru.
+
+    :param today: kvůli doplnění roku u hlaviček „Today, …"; ``None`` = dnes
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    rows, seen = [], set()
+    current_text, current_date = None, None
 
     # Datum je v DOM jako hlavička nad skupinou zápasů, ne v samotném řádku,
     # takže se prochází sekvenčně a drží se poslední viděná hlavička.
     for el in soup.find_all(["div", "a", "span", "p"]):
         text = el.get_text(" ", strip=True)
-        if _DATE_HDR_RE.match(text):
-            current_date = text
+        je_hlavicka, den = _date_header(text, today)
+        if je_hlavicka:
+            current_text, current_date = text, den
             continue
         if el.name != "a" or not el.get("href"):
             continue
@@ -305,23 +370,17 @@ def fetch_upcoming(d, url: str = NHL_URL, wait_s: int | None = None) -> pd.DataF
         teams = label[len(start):].strip() if start else label
         home, _, away = teams.partition(" - ")
 
-        parsed = None
-        if current_date:
-            with contextlib.suppress(ValueError):
-                parsed = datetime.strptime(current_date, "%d %b %Y").date()
-
         rows.append({
             "event_id": m.group(5),
             "match_url": BASE_URL + el["href"],
             "home_team": TEAM_MAP.get(home.strip(), home.strip()),
             "away_team": TEAM_MAP.get(away.strip(), away.strip()),
-            "date_page": parsed,
+            "date_page": current_date,
             "time_page": start,
-            "starts_page": current_date,
+            "starts_page": current_text,
         })
 
     if not rows:
-        logger.info("OddsPortal: přehled ligy nevrátil žádný zápas (mimo sezónu?)")
         return pd.DataFrame(columns=_UPCOMING_COLUMNS)
     return pd.DataFrame(rows, columns=_UPCOMING_COLUMNS)
 
@@ -444,28 +503,44 @@ def _open_over_under(d, match_url: str, scope: int, wait_s: int) -> None:
     if not _click(d, "Over/Under", 3):
         raise LookupError(f"{match_url}: na záložku Over/Under se nedá kliknout")
 
-    want = SCOPE_LABELS[scope]
     # Výchozí scope po kliknutí je Full Time; na jiný se musí kliknout zvlášť.
     if f":O/U;{scope}" not in d.current_url:
-        _click(d, want, 4)
+        for popisky in SCOPE_LABELS.values():
+            if _click(d, popisky[scope], 4):
+                break
 
     # Kontrola 1: fragment hlásí scope, který chceme.
     if f":O/U;{scope}" not in d.current_url:
         raise ScopeError(
-            f"{match_url}: čekal jsem scope ';{scope}' ({want}), "
+            f"{match_url}: čekal jsem scope ';{scope}' "
+            f"({SCOPE_LABELS['en'][scope]}), "
             f"ale URL hlásí {d.current_url.split('#')[-1]!r}"
         )
 
     # Kontrola 2: stránka vůbec obě varianty nabízí. Kdyby se struktura
     # změnila a čísla scope dostala jiný význam, tahle podmínka to zachytí —
     # samotné číslo ve fragmentu by se tvářilo správně dál.
-    text = BeautifulSoup(d.page_source, "html.parser").get_text(" ", strip=True)
-    missing = [lab for lab in SCOPE_LABELS.values() if lab not in text]
-    if missing:
+    if _scope_language(d.page_source) is None:
         raise ScopeError(
-            f"{match_url}: stránka nenabízí podzáložk{'u' if len(missing) == 1 else 'y'} "
-            f"{missing} — nevím, který trh čtu"
+            f"{match_url}: stránka nenabízí podzáložky „Full Time“ a „FT including "
+            f"OT“ v žádném známém jazyce ({', '.join(SCOPE_LABELS)}) — nevím, "
+            f"který trh čtu"
         )
+
+
+def _scope_language(html: str) -> str | None:
+    """V jakém jazyce stránka nabízí **obě** podzáložky trhu, nebo ``None``.
+
+    Hledá se **přesný text prvku**, ne podřetězec celé stránky. Polský popisek
+    základní doby je předponou popisku s prodloužením, takže prosté ``in``
+    by „našlo" základní dobu i na stránce, která nabízí jen tu s prodloužením.
+    """
+    texty = {el.get_text(" ", strip=True)
+             for el in BeautifulSoup(html, "html.parser").find_all(True)}
+    for jazyk, popisky in SCOPE_LABELS.items():
+        if all(p in texty for p in popisky.values()):
+            return jazyk
+    return None
 
 
 def fetch_over_under(
