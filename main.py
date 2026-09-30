@@ -94,6 +94,28 @@ def krok_kurzy_historie() -> None:
     l0.kurzy_historie()
 
 
+def krok_kurzy() -> None:
+    """Kurzy nejbližšího hracího dne → `l0.odds_upcoming`, bez predikce.
+
+    Den určuje NHL API (`uo.next_game_day()`), tedy stejně jako šablonu
+    vstupu v kroku `vstup`. Zapisuje se jen změna proti poslednímu snímku,
+    takže opakované spuštění téhož dne nic nepřepíše.
+
+    ⚠️ **Do denních fází nepatří** a pouští se ručně:
+    ``python main.py --only kurzy``. Fáze `sazky` si kurzy stahuje sama.
+    Tenhle krok je pro dny, kdy se nesází, a pro případ, že featury
+    spadnou: snímek cen se zpětně stáhnout nedá, takže nesmí záviset na
+    tom, jestli prošla predikce.
+    """
+    from scripts.pipeline import upcoming_odds as uo
+    day = uo.next_game_day()
+    if day is None:
+        print("⚠️  V nejbližších 10 dnech nemá NHL API žádný zápas základní "
+              "části — mimo sezónu je to správná odpověď.")
+        return
+    uo.fetch(game_day=day)
+
+
 def krok_l1() -> None:
     """Featury nad historií → `l1.games_features`.
 
@@ -209,6 +231,8 @@ KROKY: list[Krok] = [
          krok_vstup, "priprava"),
     Krok("sazky", "kurzy + predikce + sázkový lístek",
          krok_sazky, "sazky"),
+    Krok("kurzy", "kurzy nejbližšího hracího dne → l0.odds_upcoming (bez predikce)",
+         krok_kurzy, "rucne"),
     Krok("kurzy-historie", "kurzy odehraných zápasů (ČTVRTLETNĚ, ne denně)",
          krok_kurzy_historie, "rucne"),
 ]

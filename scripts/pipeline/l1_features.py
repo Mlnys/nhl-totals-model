@@ -301,6 +301,14 @@ def build(season: str, *, engine=None, quiet: bool = False) -> pd.DataFrame:
 
     l0 = history.load_l0(season, engine)
     _say(f"l0: {len(l0['base'])} zápasů, {len(l0['goalies'])} řádků brankářů", quiet)
+    if l0["base"].empty:
+        # Sezóna, ve které se ještě nic nedohrálo (nebo `vysledky` ještě
+        # neproběhly). Není co počítat — a prázdné rámce v pandas ztrácejí
+        # typy sloupců, takže by výpočet spadl na nesmyslné chybě
+        # („Columns must be same length as key"). Naměřeno 29. 9. 2026.
+        _say(f"sezóna {season} nemá v l0.game_list žádný dohraný zápas "
+             f"— v L1 není co počítat", quiet)
+        return pd.DataFrame()
 
     team_rows = history.team_game_rows(l0["base"], l0["stats"])
     _say(f"řádků tým–zápas: {len(team_rows)}", quiet)
@@ -325,6 +333,6 @@ def run(season: str, *, engine=None, write_db: bool = True,
     :param write_db: False = jen spočítat a vrátit, nic nezapisovat
     """
     final_df = build(season, engine=engine, quiet=quiet)
-    if write_db:
+    if write_db and not final_df.empty:
         to_db(final_df)
     return final_df

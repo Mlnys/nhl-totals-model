@@ -223,19 +223,26 @@ class FeatureBuilder:
                 f"--check` řekne, kde chybí)")
         main = gl.main_goalie_at(self.goalies, as_of=as_of)
         if team not in main.index:
-            raise KeyError(
-                f"tým {team!r} nemá před {pd.Timestamp(as_of).date()} v sezóně "
-                f"{self.season} odehraný žádný zápas — hlavního brankáře nelze určit")
+            # Tým v sezóně ještě nechytal ani jednou → hlavní brankář
+            # neexistuje. L1 má v tom případě `is_backup_starter = NA` a řádek
+            # zahodí; tady vyjde NaN, λ vyjde NaN a na zápas se nesází.
+            # Do 30. 9. 2026 tu byla výjimka, která shodila celý den.
+            _say(f"⚠️  {team} nemá před {pd.Timestamp(as_of).date()} v sezóně "
+                 f"{self.season} žádný start brankáře — `opp_backup_goalie` "
+                 f"bude NaN, jako v L1.", self.quiet)
+            return np.nan
         return 1 if goalie_id != main.loc[team] else 0
 
-    def rest_days(self, team: str, game_date) -> int:
+    def rest_days(self, team: str, game_date) -> float:
         """Dny odpočinku. Model v1 je jako featuru NEPOUŽÍVÁ (p = 0,66), ale
         ``team_b2b`` se z nich odvozuje — a to featura JE (p = 0,0074).
-        Spojité míry únavy nefungují, prahové ano."""
+        Spojité míry únavy nefungují, prahové ano.
+
+        Tým bez zápasu v sezóně = NaN, a tedy ``team_b2b = 0`` — přesně jako
+        v L1, kde první zápas týmu má ``rest_days`` NaN a ``b2b`` 0."""
         df = self._team_history(team, game_date)
         if df.empty:
-            raise ValueError(
-                f"{team} nemá před {pd.Timestamp(game_date).date()} žádný zápas")
+            return np.nan
         return (pd.Timestamp(game_date) - df.iloc[-1]["date_mp"]).days - 1
 
     def travel_km(self, team: str, opponent: str, is_home: int, game_date) -> float:
@@ -243,8 +250,7 @@ class FeatureBuilder:
         Zůstává pro případ, že se sada featur změní."""
         df = self._team_history(team, game_date)
         if df.empty:
-            raise ValueError(
-                f"{team} nemá před {pd.Timestamp(game_date).date()} žádný zápas")
+            return np.nan   # jako L1: první zápas týmu nemá odkud cestovat
         last = df.iloc[-1]
         last_arena = last["opponent"] if last["is_home"] == 0 else team
         new_arena = team if is_home else opponent
@@ -388,7 +394,13 @@ class DayRun:
             self.engine = get_engine()
 
         l0 = history.load_l0(self.season, self.engine)
-        self.team_games = history.team_game_rows(l0["base"], l0["stats"])
+        if l0["base"].empty:
+            # Sezóna bez dohraného zápasu: nic ke spojení. Stačí prázdná
+            # historie se sloupci, podle kterých `FeatureBuilder` filtruje —
+            # featury pak vyjdou NaN a nesází se (viz `l1_features.build`).
+            self.team_games = pd.DataFrame(columns=["team", "date_mp", "game_id_mp"])
+        else:
+            self.team_games = history.team_game_rows(l0["base"], l0["stats"])
         self.goalies = l0["goalies"][l0["goalies"]["is_starter_game"] == True].copy()  # noqa: E712
         self.builder = FeatureBuilder(self.team_games, self.goalies, l0["dist"],
                                       self.features, self.season, quiet=self.quiet)

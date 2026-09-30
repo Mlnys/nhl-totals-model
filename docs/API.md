@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 304 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -143,6 +143,20 @@ Rozsah: **34 modulů, 304 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > budoucí backtesty, takže stačí čtvrtletně. Denní režim stahuje každý
 > zápas 3,0× za sezónu místo jednou. Pouští se ručně:
 > ``python main.py --only kurzy-historie``.
+
+#### `krok_kurzy() -> None`
+
+> Kurzy nejbližšího hracího dne → `l0.odds_upcoming`, bez predikce.
+>
+> Den určuje NHL API (`uo.next_game_day()`), tedy stejně jako šablonu
+> vstupu v kroku `vstup`. Zapisuje se jen změna proti poslednímu snímku,
+> takže opakované spuštění téhož dne nic nepřepíše.
+>
+> ⚠️ **Do denních fází nepatří** a pouští se ručně:
+> ``python main.py --only kurzy``. Fáze `sazky` si kurzy stahuje sama.
+> Tenhle krok je pro dny, kdy se nesází, a pro případ, že featury
+> spadnou: snímek cen se zpětně stáhnout nedá, takže nesmí záviset na
+> tom, jestli prošla predikce.
 
 #### `krok_l1() -> None`
 
@@ -729,11 +743,14 @@ Rozsah: **34 modulů, 304 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > přes celou sezónu; při dopředném běhu to vyšlo stejně, ale zpětný běh
 > by četl budoucnost.
 
-##### `FeatureBuilder.rest_days(self, team: str, game_date) -> int`
+##### `FeatureBuilder.rest_days(self, team: str, game_date) -> float`
 
 > Dny odpočinku. Model v1 je jako featuru NEPOUŽÍVÁ (p = 0,66), ale
 > ``team_b2b`` se z nich odvozuje — a to featura JE (p = 0,0074).
 > Spojité míry únavy nefungují, prahové ano.
+>
+> Tým bez zápasu v sezóně = NaN, a tedy ``team_b2b = 0`` — přesně jako
+> v L1, kde první zápas týmu má ``rest_days`` NaN a ``b2b`` 0.
 
 ##### `FeatureBuilder.travel_km(self, team: str, opponent: str, is_home: int, game_date) -> float`
 
@@ -4282,4 +4299,4 @@ Rozsah: **34 modulů, 304 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-09-29.*
+*Vygenerováno `scripts/gen_api_docs.py` 2026-09-30.*

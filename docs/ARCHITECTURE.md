@@ -403,6 +403,7 @@ sequenceDiagram
 | 7 | `kontrola` | pokrytí proti NHL API — 🔴 **při díře běh končí** | priprava |
 | 8 | `vstup` | šablona `input.json` | priprava |
 | 9 | `sazky` | kurzy + predikce + lístek | sazky |
+| — | `kurzy` | kurzy nejbližšího hracího dne → `l0.odds_upcoming`, bez predikce; `--only kurzy` | rucne |
 | — | `kurzy-historie` | ⚠️ **čtvrtletně**, `--only kurzy-historie` | rucne |
 
 🔴 **Pořadí není kosmetika.** Scrape kurzů čte `l0.game_list`, takže bez
