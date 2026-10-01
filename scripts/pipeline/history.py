@@ -60,13 +60,24 @@ def prepare_base(df_base: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def merge_sources(df_base: pd.DataFrame, df_stats: pd.DataFrame) -> pd.DataFrame:
-    """Spojí BetExplorer s MoneyPuckem přes oficiální NHL ID.
+def merge_sources(df_base: pd.DataFrame, df_stats: pd.DataFrame, *,
+                  quiet: bool = False) -> pd.DataFrame:
+    """Spojí BetExplorer s MoneyPuckem přes oficiální NHL ID — **průnik** zdrojů.
 
     Párování dělá `bx.map_to_nhl_ids()` podle **skóre**: MoneyPuck gól
     z prodloužení počítá, rozhodující nájezd nepočítá. Ověřeno na všech
-    6 560 zápasech pěti sezón, nula výjimek — a funkce **spadne**, když
-    párování není bijekce.
+    6 560 zápasech pěti sezón, nula výjimek. Nejednoznačné párování
+    (víc protějšků, jedno NHL ID dvakrát) je pořád tvrdá chyba.
+
+    Zápas, který má jen **jeden** ze zdrojů, se do historie nedostane a vypíše
+    se (nález C1, 1. 10. 2026). V živé sezóně je to běžný stav: MoneyPuck
+    vydává po dávkách, BetExplorer výsledky taky ne hned. Dřív tu byla
+    bijekce povinná a L1 i `sazky` na takovém zápase **spadly**; opačný případ
+    (MoneyPuck má, BetExplorer ne) inner join tiše zahodil.
+
+    🔴 **Tolerance je bezpečná jen díky kontrole úplnosti** v
+    `DayRun.check_history()` (C2): zápas, který v historii chybí, tam zastaví
+    sázení. Bez ní by se z hlasité chyby stala tichá — featury o zápas pozadu.
 
     ⚠️ Dřív se páralo přes `prefix_key + datum ±1 den + pořadí v rámci dne`.
     Pořadí ze stránky neodpovídá chronologii, takže u dvojzápasu se prohodilo
@@ -82,7 +93,9 @@ def merge_sources(df_base: pd.DataFrame, df_stats: pd.DataFrame) -> pd.DataFrame
         df_base.rename(columns={"game_id": "betexplorer_match_id"}),
         df_stats[["game_id", "date", "home_team", "away_team",
                   "home_goals", "away_goals"]],
+        allow_unmatched=True,
     )
+    _report_unmatched(df_base, df_stats, mapping, quiet=quiet)
     df_base = df_base.merge(
         mapping[["betexplorer_match_id", "nhl_game_id"]],
         left_on="game_id", right_on="betexplorer_match_id", how="inner",
@@ -95,10 +108,32 @@ def merge_sources(df_base: pd.DataFrame, df_stats: pd.DataFrame) -> pd.DataFrame
 
     merged = pd.merge(df_base, df_stats, left_on="nhl_game_id", right_on="game_id",
                       how="inner", validate="one_to_one")
-    assert len(merged) == len(df_base), "část zápasů se nespárovala s MoneyPuckem"
+    assert len(merged) == len(mapping), "spárovaný zápas se ztratil při spojení"
     return merged
 
 
-def team_game_rows(df_base: pd.DataFrame, df_stats: pd.DataFrame) -> pd.DataFrame:
-    """Řádek na tým a zápas — to, čemu L1 říká ``team_game_df_pre``."""
-    return tf.wide_to_long(merge_sources(df_base, df_stats))
+def _report_unmatched(df_base: pd.DataFrame, df_stats: pd.DataFrame,
+                      mapping: pd.DataFrame, *, quiet: bool = False) -> None:
+    """Vypíše zápasy, které má jen jeden ze zdrojů, a proto v historii nejsou."""
+    if quiet:
+        return
+    jen_be = df_base[~df_base["game_id"].isin(mapping["betexplorer_match_id"])]
+    jen_mp = df_stats[~df_stats["game_id"].isin(mapping["nhl_game_id"])]
+    if len(jen_be):
+        print(f"⚠️  {len(jen_be)} zápasů BetExploreru nemá protějšek v MoneyPucku "
+              f"— do historie nejdou (MoneyPuck je ještě nevydal, nebo nesedí skóre):")
+        print(jen_be[["date", "teams", "score"]].to_string(index=False))
+    if len(jen_mp):
+        print(f"⚠️  {len(jen_mp)} zápasů MoneyPucku nemá protějšek v BetExploreru "
+              f"— do historie nejdou (`python main.py --only vysledky`):")
+        print(jen_mp[["date", "home_team", "away_team", "home_goals", "away_goals"]]
+              .to_string(index=False))
+
+
+def team_game_rows(df_base: pd.DataFrame, df_stats: pd.DataFrame, *,
+                   quiet: bool = False) -> pd.DataFrame:
+    """Řádek na tým a zápas — to, čemu L1 říká ``team_game_df_pre``.
+
+    Jen zápasy, které mají oba zdroje (viz `merge_sources`).
+    """
+    return tf.wide_to_long(merge_sources(df_base, df_stats, quiet=quiet))

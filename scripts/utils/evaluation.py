@@ -188,7 +188,11 @@ def load(engine=None, drop_contaminated: bool = True, verbose: bool = True):
     if verbose:
         warn_if_mixed(books)
 
-    return df, books, bx.nhl_id_mapping(engine)
+    # Mapování jde přes všechny sezóny včetně běžící, a v té MoneyPuck vydává
+    # se zpožděním. Přísné párování by pak shodilo každé vyhodnocení (i
+    # `check_all.py`) kvůli zápasu, který se do žádného backtestu nedostane —
+    # L1 ho bez MoneyPucku stejně nemá.
+    return df, books, bx.nhl_id_mapping(engine, allow_unmatched=True)
 
 
 def warn_if_mixed(books: pd.DataFrame) -> pd.DataFrame:

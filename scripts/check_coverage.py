@@ -267,6 +267,93 @@ def zkontroluj_l1(engine, pravda: pd.DataFrame, season: str, lag_od: date,
                  jak_dohnat="`python main.py --only l1`")
 
 
+def vrstvy_historie(engine, pravda: pd.DataFrame, season: str,
+                    lag_od: date) -> tuple[list[Nalez], pd.DataFrame]:
+    """Čtyři vrstvy, ze kterých se počítají featury i práh λ.
+
+    Sdílí ji `main` (krok `kontrola`, okno zpoždění 2 dny) i
+    :func:`uplnost_pred_dnem` (krok `sazky`, bez tolerance), aby obě kontroly
+    měřily totéž stejným kódem.
+
+    :returns: ``(nálezy, paired)`` — ``paired`` je `l0.game_list` spárovaný
+        s NHL API, pro kontroly kurzů a skóre
+    """
+    nalez_gl, paired = zkontroluj_game_list(engine, pravda, season, lag_od)
+    nalezy = [nalez_gl]
+
+    nalezy.append(zkontroluj_podle_nhl_id(
+        engine, pravda, season, lag_od,
+        tabulka="l0.game_advanced_stats", sloupec="game_id",
+        jak_dohnat="`python main.py --only moneypuck`",
+        poznamka="MoneyPuck sype CSV po dávkách, zpoždění je normální"))
+
+    nalezy.append(zkontroluj_podle_nhl_id(
+        engine, pravda, season, lag_od,
+        tabulka="l0.goalie_tracker", sloupec="game_id",
+        jak_dohnat="`python main.py --only brankari`"))
+
+    l0_hotovo = set(pravda["nhl_game_id"])
+    for n in nalezy[:3]:
+        chybi_ids = {x[0] for x in n.chybi}
+        l0_hotovo -= chybi_ids
+    nalezy.append(zkontroluj_l1(engine, pravda, season, lag_od, l0_hotovo))
+    return nalezy, paired
+
+
+def uplnost_pred_dnem(engine, season: str, den, *,
+                      sched: pd.DataFrame | None = None
+                      ) -> tuple[list[Nalez], pd.DataFrame]:
+    """Je v databázi **každý** zápas sezóny odehraný před dnem sázky? (C2)
+
+    Tatáž kontrola jako krok `kontrola`, jen bez okna zpoždění: díra je
+    každý dohraný zápas **striktně před** ``den``. V přípravě se čerstvá
+    díra toleruje, protože se ještě dožene; v den sázky už ne — featury by
+    vyšly o zápas pozadu (u back-to-backu ``team_b2b = 0``) a práh λ
+    z kratší historie. Nic z toho nespadne, jen se tiše vsadí na jiná čísla.
+
+    Navíc se hlídá, že zápas, který se podle rozpisu před ``den`` hrát měl,
+    NHL API opravdu vede jako dohraný. Odložený nebo zrušený zápas
+    (``schedule_state`` jiný než ``OK``) se jen vypíše — nehrál se, do
+    historie nepatří.
+
+    :param den: den, na který se sází (datum NHL API, tedy ET)
+    :param sched: hotový rozpis sezóny místo 32 dotazů na NHL API (testy)
+    :returns: ``(nálezy, pravda)`` — ``pravda`` = dohrané zápasy základní
+        části striktně před ``den``, pro kontrolu historie v paměti
+    """
+    rok = int(season.split("/")[0])
+    den = pd.Timestamp(den).date()
+    if sched is None:
+        sched = na.fetch_season(rok)
+    pravda_vse = na.finished_regular_season(sched)
+
+    zakl = sched[sched["game_type"] == na.GAME_TYPE_REGULAR]
+    pred = zakl[pd.to_datetime(zakl["date_et"]).dt.date < den]
+    nedohrane = pred[~pred["nhl_game_id"].isin(pravda_vse["nhl_game_id"])]
+    mimo_rozpis = nedohrane[nedohrane["schedule_state"] != na.SCHEDULED_OK]
+    nedohrane = nedohrane[nedohrane["schedule_state"] == na.SCHEDULED_OK]
+    poznamka = ""
+    if len(mimo_rozpis):
+        poznamka = (f"{len(mimo_rozpis)} zápasů mimo rozpis (odložené / zrušené): "
+                    + ", ".join(f"{r.date_et} {r.home_abbr}–{r.away_abbr} "
+                                f"({r.schedule_state})"
+                                for r in mimo_rozpis.itertuples()))
+    hrat_se_mely = len(pred) - len(mimo_rozpis)
+    nalezy = [Nalez("NHL API: dohrané před dnem", hrat_se_mely,
+                    hrat_se_mely - len(nedohrane),
+                    _stare_a_cerstve(nedohrane, den), poznamka=poznamka,
+                    jak_dohnat="NHL API zápas ještě neuzavřelo — počkat a pustit "
+                               "`python main.py priprava`")]
+
+    # Okno zpoždění = den sázky: všechno dohrané před ním je díra, zápasy
+    # v den sázky a později jsou „čerstvé" (u zpětného běhu nad dohranou
+    # sezónou) a sázení neblokují.
+    vrstvy, _ = vrstvy_historie(engine, pravda_vse, season, den)
+    nalezy += vrstvy
+    pravda = pravda_vse[pd.to_datetime(pravda_vse["date_et"]).dt.date < den]
+    return nalezy, pravda
+
+
 def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
     """Má nejbližší hrací den stažené kurzy? (jen informativně)
 
@@ -354,7 +441,7 @@ def zkontroluj_moneypuck_stari() -> str:
 
 # ──────────────────────────────────────────────────────────────────────────
 
-def vypis(nalezy: list[Nalez], lag: int) -> None:
+def vypis(nalezy: list[Nalez], lag: int, *, cerstve: str | None = None) -> None:
     """Vytiskne tabulku nálezů: vrstva, kolik mělo být, kolik je, co chybí.
 
     Vrstva, která sázení neblokuje, se při díře značí ⏳ místo 🔴 a místo
@@ -362,6 +449,8 @@ def vypis(nalezy: list[Nalez], lag: int) -> None:
     výpis rostl s každým dnem sezóny a přehlušil skutečné díry.
 
     :param lag: okno zpoždění ve dnech, jen do hlavičky výpisu
+    :param cerstve: vlastní vysvětlivka ke sloupci „čerstvé" (kontrola
+        v den sázky ho chápe jinak než příprava)
     """
     print(f"\n{'=' * 78}")
     print(f"{'vrstva':30} {'mělo být':>9} {'máme':>7} {'chybí':>7} {'z toho čerstvé':>15}")
@@ -371,8 +460,8 @@ def vypis(nalezy: list[Nalez], lag: int) -> None:
         print(f"{znak} {n.vrstva:27} {n.melo_byt:9} {n.mame:7} "
               f"{len(n.chybi):7} {n.cerstve:15}")
     print("-" * 78)
-    print(f"„čerstvé“ = z posledních {lag} dnů; zdroje mají zpoždění, "
-          f"to není díra.")
+    print(cerstve or f"„čerstvé“ = z posledních {lag} dnů; zdroje mají zpoždění, "
+                     f"to není díra.")
     if any(not n.ok and not n.blokuje for n in nalezy):
         print("⏳ = vrstva, na které sázení nestojí — díra se hlásí, "
               "ale exit kód neovlivní.")
@@ -463,25 +552,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("   sezóna ještě nezačala — prázdná databáze je SPRÁVNÝ stav")
 
-    nalez_gl, paired = zkontroluj_game_list(engine, pravda, season, lag_od)
-    nalezy = [nalez_gl]
-
-    nalezy.append(zkontroluj_podle_nhl_id(
-        engine, pravda, season, lag_od,
-        tabulka="l0.game_advanced_stats", sloupec="game_id",
-        jak_dohnat="`python main.py --only moneypuck`",
-        poznamka="MoneyPuck sype CSV po dávkách, zpoždění je normální"))
-
-    nalezy.append(zkontroluj_podle_nhl_id(
-        engine, pravda, season, lag_od,
-        tabulka="l0.goalie_tracker", sloupec="game_id",
-        jak_dohnat="`python main.py --only brankari`"))
-
-    l0_hotovo = set(pravda["nhl_game_id"])
-    for n in nalezy[:3]:
-        chybi_ids = {x[0] for x in n.chybi}
-        l0_hotovo -= chybi_ids
-    nalezy.append(zkontroluj_l1(engine, pravda, season, lag_od, l0_hotovo))
+    nalezy, paired = vrstvy_historie(engine, pravda, season, lag_od)
 
     nalezy.append(zkontroluj_kurzy_historie(engine, paired, season, lag_od))
     nalezy.append(zkontroluj_skore(paired))

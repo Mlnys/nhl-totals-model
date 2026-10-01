@@ -486,6 +486,8 @@ def map_to_nhl_ids(
     be: pd.DataFrame,
     moneypuck: pd.DataFrame,
     date_column: str = "date",
+    *,
+    allow_unmatched: bool = False,
 ) -> pd.DataFrame:
     """Spáruje zápasy BetExploreru s oficiálním NHL ID z MoneyPucku.
 
@@ -499,11 +501,16 @@ def map_to_nhl_ids(
         (`datetime.date`) — datum ze stránky
     :param moneypuck: ``l0.game_advanced_stats`` se sloupci ``game_id``, ``date``,
         ``home_team``, ``away_team``, ``home_goals``, ``away_goals``
+    :param allow_unmatched: zápas BetExploreru bez protějšku v MoneyPucku
+        nevadí — vrátí se jen spárované. Pro živou sezónu, kde MoneyPuck
+        vydává se zpožděním (`history.merge_sources`). Nejednoznačnost
+        (víc protějšků, NHL ID dvakrát) je chyba i tak.
     :returns: DataFrame ``betexplorer_match_id`` → ``nhl_game_id`` plus sloupce
         ``date_et`` (datum z MoneyPucku) a ``day_shift``
     :raises RuntimeError: když párování není bijekce — tedy když nějaký zápas
-        zůstane bez protějšku, dostane víc protějšků, nebo si dva zápasy sáhnou
-        na totéž NHL ID. Radši spadnout než tiše přilepit špatné skóre.
+        zůstane bez protějšku (jen bez ``allow_unmatched``), dostane víc
+        protějšků, nebo si dva zápasy sáhnou na totéž NHL ID. Radši spadnout
+        než tiše přilepit špatné skóre.
     """
     expected = be["score"].map(expected_moneypuck_score)
     # Datum chodí z DB jednou jako `datetime.date`, jednou jako `Timestamp`;
@@ -527,7 +534,7 @@ def map_to_nhl_ids(
         & (cand["away_goals"].astype(int) == cand["_exp_away"])
     ]
 
-    _assert_bijection(cand, expected_rows=len(be))
+    _assert_bijection(cand, expected_rows=len(be), allow_unmatched=allow_unmatched)
 
     return cand.rename(columns={"game_id": "nhl_game_id", "_mp_date": "date_et"})[
         ["betexplorer_match_id", "nhl_game_id", "date_et", "day_shift"]
@@ -614,7 +621,8 @@ def pair_with_nhl_schedule(
     )
 
 
-def nhl_id_mapping(engine, season: str | None = None) -> pd.DataFrame:
+def nhl_id_mapping(engine, season: str | None = None, *,
+                   allow_unmatched: bool = False) -> pd.DataFrame:
     """Načte z databáze mapování ``betexplorer_match_id`` → ``nhl_game_id``.
 
     Vrstva L0 je záměrně věrným zrcadlem svých zdrojů, takže NHL ID v tabulkách
@@ -622,6 +630,8 @@ def nhl_id_mapping(engine, season: str | None = None) -> pd.DataFrame:
     a `l0.game_advanced_stats`, pravidlem `expected_moneypuck_score()`.
 
     :param season: omezí na jednu sezónu (``"2025/2026"``); bez ní vrátí vše
+    :param allow_unmatched: viz `map_to_nhl_ids()`. Bez něj v běžící sezóně
+        spadne, kdykoli MoneyPuck ještě nevydal zápas, který BetExplorer má.
     """
     where = "where season = %(season)s" if season else ""
     params = {"season": season} if season else None
@@ -635,7 +645,7 @@ def nhl_id_mapping(engine, season: str | None = None) -> pd.DataFrame:
         engine, params=params,
     )
     games[["home_team", "away_team"]] = games["teams"].str.split(" - ", expand=True)
-    return map_to_nhl_ids(games, stats)
+    return map_to_nhl_ids(games, stats, allow_unmatched=allow_unmatched)
 
 
 # ---------------------------------------------------------------------------
@@ -817,7 +827,8 @@ def _table_exists(engine, qualified_name: str) -> bool:
         ).scalar())
 
 
-def _assert_bijection(cand: pd.DataFrame, expected_rows: int) -> None:
+def _assert_bijection(cand: pd.DataFrame, expected_rows: int, *,
+                      allow_unmatched: bool = False) -> None:
     """Spadne, pokud párování BetExplorer ↔ NHL ID není vzájemně jednoznačné.
 
     🔴 **Radši chyba než tiše prohozený zápas.** Pittsburgh–Florida hráli
@@ -825,12 +836,15 @@ def _assert_bijection(cand: pd.DataFrame, expected_rows: int) -> None:
     5:2 zápasu, který skončil 9:4. Nic to tehdy neohlásilo.
 
     :param expected_rows: kolik zápasů BetExploreru se mělo spárovat
+    :param allow_unmatched: zápas bez protějšku chybou není (vypisuje ho
+        volající). Nejednoznačnost chybou zůstává vždy — ta znamená
+        prohozené skóre, ne zpoždění zdroje.
     :raises RuntimeError: se soupisem všech nalezených nejednoznačností
     """
     per_be = cand.groupby("betexplorer_match_id").size()
     per_nhl = cand.groupby("game_id").size()
     problems = []
-    if per_be.size != expected_rows:
+    if per_be.size != expected_rows and not allow_unmatched:
         problems.append(f"bez protějšku zůstalo {expected_rows - per_be.size} zápasů BetExploreru")
     if (per_be > 1).any():
         problems.append(f"{(per_be > 1).sum()} zápasů BetExploreru má víc protějšků")

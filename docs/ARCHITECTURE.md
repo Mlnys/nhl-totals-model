@@ -305,29 +305,41 @@ flowchart TB
     subgraph N["1 · načtení"]
         A1["load_model()<br/>pkl + feature_columns.json"]
         A2["load_input()<br/>input.json + assert_day_in_season()"]
-        A3["load_l0()<br/>history.team_game_rows()"]
     end
-    subgraph P["2 · featury a λ"]
+    subgraph K["2 · kurzy — hned po vstupu"]
+        D1["odds()<br/>upcoming_odds.fetch()"]
+    end
+    subgraph H["3 · historie"]
+        A3["load_l0()<br/>history.team_game_rows()<br/>průnik zdrojů"]
+        A4["check_history()<br/>úplnost před dnem sázky<br/>jinak IncompleteHistory"]
+    end
+    subgraph P["4 · featury a λ"]
         B1["build_features()<br/>FeatureBuilder.frame()"]
         B2["predict()<br/>λ na tým → λ_total na zápas"]
         B3["fair_odds()<br/>Poisson pmf, linie 3.5–8.5"]
     end
-    subgraph T["3 · krok 1 pravidla"]
+    subgraph T["5 · krok 1 pravidla"]
         C1["threshold()<br/>λ odehraných zápasů z L1<br/>týmž modelem → kvantil"]
     end
-    subgraph O["4 · kurzy a edge"]
-        D1["odds()<br/>upcoming_odds.fetch()"]
+    subgraph O["6 · edge"]
         D2["evaluate()<br/>bt.best_odds + devig + edge"]
     end
-    subgraph S["5 · krok 2 pravidla"]
+    subgraph S["7 · krok 2 pravidla"]
         E1["select()<br/>bt.select_variant_a()"]
         E2["ticket()<br/>sázkový lístek"]
     end
-    subgraph Z["6 · zápis"]
+    subgraph Z["8 · zápis"]
         F1["to_db()<br/>valuation_bets + team_lambda_predictions"]
     end
-    N --> P --> T --> O --> S --> Z
+    N --> K --> H --> P --> T --> O --> S --> Z
 ```
+
+**Pořadí určuje nevratnost.** Kurzy jdou hned po vstupu: snímek cen se
+zpětně stáhnout nedá, takže nesmí záviset na tom, jestli projde zbytek.
+Historie je **průnik** BetExploreru a MoneyPucku — zápas, který má jen jeden
+zdroj, se vypíše a vynechá —, a proto ji hned potom `check_history()` porovná
+s NHL API: chybí-li zápas odehraný před dnem sázky, běh skončí a nesází se.
+Tolerantní párování bez té kontroly by z hlasité chyby udělalo tichou.
 
 ### Evidence sázek `l2.valuation_bets`
 

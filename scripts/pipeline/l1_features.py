@@ -310,8 +310,14 @@ def build(season: str, *, engine=None, quiet: bool = False) -> pd.DataFrame:
              f"— v L1 není co počítat", quiet)
         return pd.DataFrame()
 
-    team_rows = history.team_game_rows(l0["base"], l0["stats"])
+    team_rows = history.team_game_rows(l0["base"], l0["stats"], quiet=quiet)
     _say(f"řádků tým–zápas: {len(team_rows)}", quiet)
+    if team_rows.empty:
+        # Žádný zápas nemají oba zdroje (typicky první den sezóny, kdy
+        # BetExplorer výsledky má a MoneyPuck ještě ne). Stejný případ jako
+        # prázdná sezóna výš.
+        _say("žádný zápas nemají zatím oba zdroje — v L1 není co počítat", quiet)
+        return pd.DataFrame()
 
     final_df = combine(rolling_features(team_rows),
                        fatigue_features(team_rows, l0["dist"]),

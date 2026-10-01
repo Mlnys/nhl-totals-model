@@ -18,12 +18,18 @@ funkce**, a to se dá ověřit — viz `scripts/check_pipeline_parity.py`.
 Co běh dělá
 -----------
 1. načte model v1 (sada K4, 11 featur) a vstupní seznam zápasů
-2. z `l0` postaví historii tým–zápas (wide → long)
-3. dopočítá featury K4 pro každý tým nadcházejícího zápasu
-4. spočítá λ a z nich fair kurzy na liniích
-5. **krok 1 varianty A:** práh λ z odehraných zápasů běžící sezóny
-6. **krok 2 varianty A:** linie, strana a mez edge ze `strategy.yaml`, λ ≤ práh
-7. vypíše sázkový lístek (ploché sázení, `bt.STAKE_CZK`)
+2. **stáhne kurzy** — hned po vstupu, ne až po featurách (B2): snímek cen
+   se zpětně stáhnout nedá, takže nesmí záviset na tom, jestli projde zbytek
+3. z `l0` postaví historii tým–zápas (wide → long)
+4. **ověří, že historie je úplná** (C2) — jinak se nesází
+5. dopočítá featury K4 pro každý tým nadcházejícího zápasu
+6. spočítá λ a z nich fair kurzy na liniích
+7. **krok 1 varianty A:** práh λ z odehraných zápasů běžící sezóny
+8. **krok 2 varianty A:** linie, strana a mez edge ze `strategy.yaml`, λ ≤ práh
+9. vypíše sázkový lístek (ploché sázení, `bt.STAKE_CZK`)
+
+Pořadí určuje nevratnost: co se nedá dohnat (kurzy), jde první; co by
+tiše zkreslilo výsledek (neúplná historie), zastaví běh dřív, než se počítá.
 
 🔴 Práh λ je místo, kde se produkce a backtest můžou tiše rozejít, a stálo by
 to celý edge. Proto ho počítá `bt.lambda_threshold_at()` — táž funkce, přes
@@ -75,6 +81,15 @@ FAIR_ODDS_LINES = [2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5]
 DB_COLUMN_NAME = {
     "team_x_goals_avg_5*opp_x_goals_against_avg_5": "xg_interaction",
 }
+
+
+class IncompleteHistory(RuntimeError):
+    """V historii chybí zápas odehraný před dnem sázky — dnes se nesází (C2).
+
+    Tvrdá chyba ze stejného důvodu jako `game_input.MissingGoalies`: tiché
+    pokračování by spočítalo featury o zápas pozadu a práh λ z kratší
+    historie, a nic by to neohlásilo.
+    """
 
 
 def _say(msg: str, quiet: bool = False) -> None:
@@ -320,6 +335,8 @@ class DayRun:
     :param season: sezóna; ``None`` = odvodí se ze dne zápasu (doporučeno)
     :param game_day: den, na který se sází; ``None`` = nejbližší den ze vstupu
     :param book_odds: hotové kurzy místo scrapu — pro zpětný běh a pro testy
+    :param schedule: hotový rozpis sezóny z NHL API (`na.fetch_season`) místo
+        32 dotazů v :meth:`check_history` — pro zpětný běh a pro testy
     """
 
     season: str | None = None
@@ -328,6 +345,7 @@ class DayRun:
     input_path: Path = INPUT_PATH
     engine: object | None = None
     book_odds: pd.DataFrame | None = None
+    schedule: pd.DataFrame | None = None
     quiet: bool = False
 
     # naplňuje se během běhu
@@ -339,6 +357,7 @@ class DayRun:
     builder: FeatureBuilder | None = field(default=None, init=False)
     features_df: pd.DataFrame | None = field(default=None, init=False)
     games_join: pd.DataFrame | None = field(default=None, init=False)
+    history_check: list = field(default_factory=list, init=False)
     lam_thr: float = field(default=float("nan"), init=False)
     merged: pd.DataFrame | None = field(default=None, init=False)
     bets: pd.DataFrame | None = field(default=None, init=False)
@@ -400,7 +419,8 @@ class DayRun:
             # featury pak vyjdou NaN a nesází se (viz `l1_features.build`).
             self.team_games = pd.DataFrame(columns=["team", "date_mp", "game_id_mp"])
         else:
-            self.team_games = history.team_game_rows(l0["base"], l0["stats"])
+            self.team_games = history.team_game_rows(l0["base"], l0["stats"],
+                                                     quiet=self.quiet)
         self.goalies = l0["goalies"][l0["goalies"]["is_starter_game"] == True].copy()  # noqa: E712
         self.builder = FeatureBuilder(self.team_games, self.goalies, l0["dist"],
                                       self.features, self.season, quiet=self.quiet)
@@ -409,11 +429,56 @@ class DayRun:
                  f"→ {len(self.team_games)} řádků tým–zápas")
         return self.team_games
 
-    def load(self) -> pd.DataFrame:
-        """Model, vstup a historie — tři kroky, které notebook dělá naráz."""
-        self.load_model()
-        self.load_input()
-        return self.load_l0()
+    def check_history(self) -> list:
+        """Je v historii **každý** zápas sezóny odehraný před dnem sázky? (C2)
+
+        Proti NHL API se kontrolují vrstvy, ze kterých běh čte — `l0.game_list`,
+        `l0.game_advanced_stats`, `l0.goalie_tracker`, `l1.games_features`
+        (`check_coverage.uplnost_pred_dnem`, tytéž funkce jako krok
+        `kontrola`) — a navíc historie v paměti, tedy spárované zápasy, ze
+        kterých `FeatureBuilder` featury skutečně počítá.
+
+        🔴 **Proč bez tolerance:** v přípravě je chybějící včerejší zápas
+        normální zpoždění zdroje. V den sázky by znamenal featury o zápas
+        pozadu — u back-to-backu ``team_b2b = 0`` — a práh λ z kratší
+        historie. Nic by nespadlo a vsadilo by se na jiná čísla.
+
+        🔴 **Bez téhle kontroly nesmí být párování zdrojů tolerantní**
+        (`history.merge_sources`, C1): tolerance udělala z hlasité chyby
+        tichou a tady se zase ozve.
+
+        :raises IncompleteHistory: když některá vrstva zápas před dnem sázky
+            nemá; výpis řekne který a jak ho dohnat
+        """
+        from scripts import check_coverage as cc
+
+        if self.engine is None:
+            self.engine = get_engine()
+        den = self.game_day.date()
+        nalezy, pravda = cc.uplnost_pred_dnem(self.engine, self.season, den,
+                                              sched=self.schedule)
+
+        mame = set(pd.to_numeric(self.team_games["game_id_mp"]).dropna().astype("int64"))
+        chybi = pravda[~pravda["nhl_game_id"].isin(mame)]
+        nalezy.append(cc.Nalez(
+            "historie v paměti", len(pravda), len(pravda) - len(chybi),
+            cc._stare_a_cerstve(chybi, den),
+            poznamka="zápasy, ze kterých FeatureBuilder počítá — jen ty, které "
+                     "mají oba zdroje a spárovaly se (C1)",
+            jak_dohnat="viz výpis párování výš; obvykle `python main.py priprava`"))
+        self.history_check = nalezy
+
+        if not self.quiet:
+            self.say(f"úplnost historie před {den} (sezóna {self.season}):")
+            cc.vypis(nalezy, 0, cerstve=f"„čerstvé“ = v den sázky ({den}) nebo "
+                                        f"později; do historie ještě nepatří.")
+        diry = sum(n.diry for n in nalezy if n.blokuje)
+        if diry:
+            raise IncompleteHistory(
+                f"historie před {den} není úplná ({diry} chybějících míst, "
+                f"viz výpis) — DNES SE NESÁZÍ. Doplnit data a pustit znovu.")
+        self.say(f"✅ historie je úplná: {len(pravda)} dohraných zápasů před {den}")
+        return nalezy
 
     # ── 2. featury a λ ────────────────────────────────────────────────────
 
@@ -535,6 +600,11 @@ class DayRun:
         Když se ``book_odds`` předaly do běhu, použijí se; jinak se stáhnou.
         To druhé je jediný článek řetězce, který se nedá ověřit jinak než
         naživo — proto se dá obejít.
+
+        🔴 **V běhu jde hned po :meth:`load_input`** (B2, 1. 10. 2026), ne až
+        za featurami: snímek cen se zpětně stáhnout nedá, takže nesmí
+        záviset na tom, jestli projde historie nebo predikce. Potřebuje jen
+        ``game_day`` ze vstupu.
         """
         if self.book_odds is None:
             from scripts.pipeline import upcoming_odds as uo
@@ -715,12 +785,19 @@ class DayRun:
     # ── celý běh najednou ─────────────────────────────────────────────────
 
     def run(self, *, write_db: bool = False) -> pd.DataFrame:
-        """Všechny kroky za sebou. `main.py` volá tohle, notebook po krocích."""
-        self.load()
+        """Všechny kroky za sebou. `main.py` volá tohle, notebook po krocích.
+
+        Pořadí podle nevratnosti: kurzy hned po vstupu (B2), kontrola
+        úplnosti historie (C2) před prvním výpočtem.
+        """
+        self.load_model()
+        self.load_input()
+        self.odds()
+        self.load_l0()
+        self.check_history()
         self.build_features()
         self.predict()
         self.threshold()
-        self.odds()
         self.evaluate()
         self.select()
         ticket = self.ticket()

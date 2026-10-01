@@ -61,6 +61,13 @@ GAME_TYPE_PLAYOFF = 3
 #: 6 993× ``OFF``, 530× ``FINAL``.
 FINISHED_STATES = ("OFF", "FINAL")
 
+#: ``gameScheduleState`` zápasu, který se hraje podle rozpisu. Jiná hodnota
+#: znamená odložený nebo zrušený zápas — ten se nehrál a do historie nepatří.
+#: Naměřeno 1. 10. 2026 na rozpisech 2025/26 a 2026/27: všude ``OK``, odložený
+#: zápas v datech zatím není, takže přesné kódy ostatních stavů ověřené nejsou.
+#: Proto se testuje rovnost s ``OK``, ne výčet kódů odložení.
+SCHEDULED_OK = "OK"
+
 #: ``gameOutcome.lastPeriodType`` → značka, kterou u skóre používá BetExplorer.
 #: ``AET`` = po prodloužení, ``AfP`` = po nájezdech.
 PERIOD_MARKER = {"REG": "", "OT": "AET", "SO": "AfP"}
@@ -115,7 +122,8 @@ def score_string(home_goals, away_goals, last_period: str | None) -> str | None:
 #: sezónu API žádný zápas nevrátí a bezejmenný prázdný rámec by shodil až
 #: navazující kód, daleko od místa, kde se nic nestalo.
 _GAME_COLUMNS = [
-    "nhl_game_id", "season", "game_type", "game_state", "date_et", "start_utc",
+    "nhl_game_id", "season", "game_type", "game_state", "schedule_state",
+    "date_et", "start_utc",
     "home_abbr", "away_abbr", "home_goals", "away_goals", "last_period",
     "home_team", "away_team", "score",
 ]
@@ -133,6 +141,7 @@ def _games_to_frame(games: Iterable[dict]) -> pd.DataFrame:
                 "season": season_label(int(str(g["season"])[:4])),
                 "game_type": g["gameType"],
                 "game_state": g.get("gameState"),
+                "schedule_state": g.get("gameScheduleState"),
                 "date_et": g.get("gameDate"),
                 "start_utc": g.get("startTimeUTC"),
                 "home_abbr": home["abbrev"],

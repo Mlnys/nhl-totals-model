@@ -146,7 +146,10 @@ def zachrana_vysledky(*, season_start_year: int | None = None, engine=None,
     delay_s = get_setting("results.nhl_api_delay_s")
 
     played_all = na.finished_regular_season(na.fetch_season(rok, delay_s=delay_s))
-    known = bx.nhl_id_mapping(engine, season=season)
+    # Tolerantně: záchrana se pouští, když něco chybí, a MoneyPuck zrovna
+    # zaostávat smí. Zápas, který MoneyPuck ještě nemá, se tu ukáže jako
+    # chybějící, i když v `l0.game_list` je — nic se nezapisuje, jen vrací.
+    known = bx.nhl_id_mapping(engine, season=season, allow_unmatched=True)
     missing = played_all[~played_all["nhl_game_id"].isin(known["nhl_game_id"])]
     _say(f"sezóna {season}: NHL API hlásí {len(played_all)} dohraných zápasů "
          f"základní části, v databázi je {len(known)}, chybí {len(missing)}", quiet)

@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -374,14 +374,24 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > po 60 minutách byl zápas nerozhodný. **Celý model i backtest stojí na téhle
 > hodnotě** — vypořádání včetně prodloužení edge prakticky zlikviduje.
 
-#### `merge_sources(df_base: pd.DataFrame, df_stats: pd.DataFrame) -> pd.DataFrame`
+#### `merge_sources(df_base: pd.DataFrame, df_stats: pd.DataFrame, *, quiet: bool = False) -> pd.DataFrame`
 
-> Spojí BetExplorer s MoneyPuckem přes oficiální NHL ID.
+> Spojí BetExplorer s MoneyPuckem přes oficiální NHL ID — **průnik** zdrojů.
 >
 > Párování dělá `bx.map_to_nhl_ids()` podle **skóre**: MoneyPuck gól
 > z prodloužení počítá, rozhodující nájezd nepočítá. Ověřeno na všech
-> 6 560 zápasech pěti sezón, nula výjimek — a funkce **spadne**, když
-> párování není bijekce.
+> 6 560 zápasech pěti sezón, nula výjimek. Nejednoznačné párování
+> (víc protějšků, jedno NHL ID dvakrát) je pořád tvrdá chyba.
+>
+> Zápas, který má jen **jeden** ze zdrojů, se do historie nedostane a vypíše
+> se (nález C1, 1. 10. 2026). V živé sezóně je to běžný stav: MoneyPuck
+> vydává po dávkách, BetExplorer výsledky taky ne hned. Dřív tu byla
+> bijekce povinná a L1 i `sazky` na takovém zápase **spadly**; opačný případ
+> (MoneyPuck má, BetExplorer ne) inner join tiše zahodil.
+>
+> 🔴 **Tolerance je bezpečná jen díky kontrole úplnosti** v
+> `DayRun.check_history()` (C2): zápas, který v historii chybí, tam zastaví
+> sázení. Bez ní by se z hlasité chyby stala tichá — featury o zápas pozadu.
 >
 > ⚠️ Dřív se páralo přes `prefix_key + datum ±1 den + pořadí v rámci dne`.
 > Pořadí ze stránky neodpovídá chronologii, takže u dvojzápasu se prohodilo
@@ -390,9 +400,15 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > Konvence sufixů zůstává: ``_x`` = BetExplorer, ``_y`` = MoneyPuck.
 
-#### `team_game_rows(df_base: pd.DataFrame, df_stats: pd.DataFrame) -> pd.DataFrame`
+#### `_report_unmatched(df_base: pd.DataFrame, df_stats: pd.DataFrame, mapping: pd.DataFrame, *, quiet: bool = False) -> None` *(soukromá)*
+
+> Vypíše zápasy, které má jen jeden ze zdrojů, a proto v historii nejsou.
+
+#### `team_game_rows(df_base: pd.DataFrame, df_stats: pd.DataFrame, *, quiet: bool = False) -> pd.DataFrame`
 
 > Řádek na tým a zápas — to, čemu L1 říká ``team_game_df_pre``.
+>
+> Jen zápasy, které mají oba zdroje (viz `merge_sources`).
 
 
 ### `scripts/pipeline/l0.py`
@@ -644,12 +660,18 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Co běh dělá
 > -----------
 > 1. načte model v1 (sada K4, 11 featur) a vstupní seznam zápasů
-> 2. z `l0` postaví historii tým–zápas (wide → long)
-> 3. dopočítá featury K4 pro každý tým nadcházejícího zápasu
-> 4. spočítá λ a z nich fair kurzy na liniích
-> 5. **krok 1 varianty A:** práh λ z odehraných zápasů běžící sezóny
-> 6. **krok 2 varianty A:** linie, strana a mez edge ze `strategy.yaml`, λ ≤ práh
-> 7. vypíše sázkový lístek (ploché sázení, `bt.STAKE_CZK`)
+> 2. **stáhne kurzy** — hned po vstupu, ne až po featurách (B2): snímek cen
+>    se zpětně stáhnout nedá, takže nesmí záviset na tom, jestli projde zbytek
+> 3. z `l0` postaví historii tým–zápas (wide → long)
+> 4. **ověří, že historie je úplná** (C2) — jinak se nesází
+> 5. dopočítá featury K4 pro každý tým nadcházejícího zápasu
+> 6. spočítá λ a z nich fair kurzy na liniích
+> 7. **krok 1 varianty A:** práh λ z odehraných zápasů běžící sezóny
+> 8. **krok 2 varianty A:** linie, strana a mez edge ze `strategy.yaml`, λ ≤ práh
+> 9. vypíše sázkový lístek (ploché sázení, `bt.STAKE_CZK`)
+>
+> Pořadí určuje nevratnost: co se nedá dohnat (kurzy), jde první; co by
+> tiše zkreslilo výsledek (neúplná historie), zastaví běh dřív, než se počítá.
 >
 > 🔴 Práh λ je místo, kde se produkce a backtest můžou tiše rozejít, a stálo by
 > to celý edge. Proto ho počítá `bt.lambda_threshold_at()` — táž funkce, přes
@@ -667,6 +689,14 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `ROLL_10` | `10` |
 | `FAIR_ODDS_LINES` | `[2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5]` |
 | `DB_COLUMN_NAME` | `{'team_x_goals_avg_5*opp_x_goals_against_avg_5': 'xg_interaction'}` |
+
+#### class `IncompleteHistory(RuntimeError)`
+
+> V historii chybí zápas odehraný před dnem sázky — dnes se nesází (C2).
+>
+> Tvrdá chyba ze stejného důvodu jako `game_input.MissingGoalies`: tiché
+> pokračování by spočítalo featury o zápas pozadu a práh λ z kratší
+> historie, a nic by to neohlásilo.
 
 #### `_say(msg: str, quiet: bool = False) -> None` *(soukromá)*
 
@@ -783,6 +813,8 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > :param season: sezóna; ``None`` = odvodí se ze dne zápasu (doporučeno)
 > :param game_day: den, na který se sází; ``None`` = nejbližší den ze vstupu
 > :param book_odds: hotové kurzy místo scrapu — pro zpětný běh a pro testy
+> :param schedule: hotový rozpis sezóny z NHL API (`na.fetch_season`) místo
+>     32 dotazů v :meth:`check_history` — pro zpětný běh a pro testy
 
 ##### `DayRun.say(self, msg: str) -> None`
 
@@ -812,9 +844,27 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > (`scripts/check_production_v1.py`) potřebuje `FeatureBuilder` pro
 > **historickou** sezónu, kde žádný `input.json` neexistuje.
 
-##### `DayRun.load(self) -> pd.DataFrame`
+##### `DayRun.check_history(self) -> list`
 
-> Model, vstup a historie — tři kroky, které notebook dělá naráz.
+> Je v historii **každý** zápas sezóny odehraný před dnem sázky? (C2)
+>
+> Proti NHL API se kontrolují vrstvy, ze kterých běh čte — `l0.game_list`,
+> `l0.game_advanced_stats`, `l0.goalie_tracker`, `l1.games_features`
+> (`check_coverage.uplnost_pred_dnem`, tytéž funkce jako krok
+> `kontrola`) — a navíc historie v paměti, tedy spárované zápasy, ze
+> kterých `FeatureBuilder` featury skutečně počítá.
+>
+> 🔴 **Proč bez tolerance:** v přípravě je chybějící včerejší zápas
+> normální zpoždění zdroje. V den sázky by znamenal featury o zápas
+> pozadu — u back-to-backu ``team_b2b = 0`` — a práh λ z kratší
+> historie. Nic by nespadlo a vsadilo by se na jiná čísla.
+>
+> 🔴 **Bez téhle kontroly nesmí být párování zdrojů tolerantní**
+> (`history.merge_sources`, C1): tolerance udělala z hlasité chyby
+> tichou a tady se zase ozve.
+>
+> :raises IncompleteHistory: když některá vrstva zápas před dnem sázky
+>     nemá; výpis řekne který a jak ho dohnat
 
 ##### `DayRun.build_features(self) -> pd.DataFrame`
 
@@ -866,6 +916,11 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Když se ``book_odds`` předaly do běhu, použijí se; jinak se stáhnou.
 > To druhé je jediný článek řetězce, který se nedá ověřit jinak než
 > naživo — proto se dá obejít.
+>
+> 🔴 **V běhu jde hned po :meth:`load_input`** (B2, 1. 10. 2026), ne až
+> za featurami: snímek cen se zpětně stáhnout nedá, takže nesmí
+> záviset na tom, jestli projde historie nebo predikce. Potřebuje jen
+> ``game_day`` ze vstupu.
 
 ##### `DayRun.evaluate(self) -> pd.DataFrame`
 
@@ -934,6 +989,9 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 ##### `DayRun.run(self, *, write_db: bool = False) -> pd.DataFrame`
 
 > Všechny kroky za sebou. `main.py` volá tohle, notebook po krocích.
+>
+> Pořadí podle nevratnosti: kurzy hned po vstupu (B2), kontrola
+> úplnosti historie (C2) před prvním výpočtem.
 
 
 ### `scripts/pipeline/monitoring.py`
@@ -1629,7 +1687,7 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > 27. a 28. 2. 2023 se liší jen o jeden gól (6:2 vs. 6:1) a volným pravidlem
 > by prošly obě varianty.
 
-#### `map_to_nhl_ids(be: pd.DataFrame, moneypuck: pd.DataFrame, date_column: str = 'date') -> pd.DataFrame`
+#### `map_to_nhl_ids(be: pd.DataFrame, moneypuck: pd.DataFrame, date_column: str = 'date', *, allow_unmatched: bool = False) -> pd.DataFrame`
 
 > Spáruje zápasy BetExploreru s oficiálním NHL ID z MoneyPucku.
 >
@@ -1643,11 +1701,16 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >     (`datetime.date`) — datum ze stránky
 > :param moneypuck: ``l0.game_advanced_stats`` se sloupci ``game_id``, ``date``,
 >     ``home_team``, ``away_team``, ``home_goals``, ``away_goals``
+> :param allow_unmatched: zápas BetExploreru bez protějšku v MoneyPucku
+>     nevadí — vrátí se jen spárované. Pro živou sezónu, kde MoneyPuck
+>     vydává se zpožděním (`history.merge_sources`). Nejednoznačnost
+>     (víc protějšků, NHL ID dvakrát) je chyba i tak.
 > :returns: DataFrame ``betexplorer_match_id`` → ``nhl_game_id`` plus sloupce
 >     ``date_et`` (datum z MoneyPucku) a ``day_shift``
 > :raises RuntimeError: když párování není bijekce — tedy když nějaký zápas
->     zůstane bez protějšku, dostane víc protějšků, nebo si dva zápasy sáhnou
->     na totéž NHL ID. Radši spadnout než tiše přilepit špatné skóre.
+>     zůstane bez protějšku (jen bez ``allow_unmatched``), dostane víc
+>     protějšků, nebo si dva zápasy sáhnou na totéž NHL ID. Radši spadnout
+>     než tiše přilepit špatné skóre.
 
 #### `pair_with_nhl_schedule(be: pd.DataFrame, api: pd.DataFrame, date_column: str = 'date') -> pd.DataFrame`
 
@@ -1680,7 +1743,7 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >     zápas mimo stažené okno, ne chyba.
 > :raises RuntimeError: když si na tentýž zápas sáhnou dva protějšky
 
-#### `nhl_id_mapping(engine, season: str | None = None) -> pd.DataFrame`
+#### `nhl_id_mapping(engine, season: str | None = None, *, allow_unmatched: bool = False) -> pd.DataFrame`
 
 > Načte z databáze mapování ``betexplorer_match_id`` → ``nhl_game_id``.
 >
@@ -1689,6 +1752,8 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > a `l0.game_advanced_stats`, pravidlem `expected_moneypuck_score()`.
 >
 > :param season: omezí na jednu sezónu (``"2025/2026"``); bez ní vrátí vše
+> :param allow_unmatched: viz `map_to_nhl_ids()`. Bez něj v běžící sezóně
+>     spadne, kdykoli MoneyPuck ještě nevydal zápas, který BetExplorer má.
 
 #### `fetch_bookmaker_odds(match_id: str, tries: int | None = None, goal_lines: Iterable[float] | None = None) -> list[dict] | None`
 
@@ -1735,7 +1800,7 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 > Existuje tabulka? (``to_regclass``, funguje i pro `schema.tabulka`)
 
-#### `_assert_bijection(cand: pd.DataFrame, expected_rows: int) -> None` *(soukromá)*
+#### `_assert_bijection(cand: pd.DataFrame, expected_rows: int, *, allow_unmatched: bool = False) -> None` *(soukromá)*
 
 > Spadne, pokud párování BetExplorer ↔ NHL ID není vzájemně jednoznačné.
 >
@@ -1744,6 +1809,9 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > 5:2 zápasu, který skončil 9:4. Nic to tehdy neohlásilo.
 >
 > :param expected_rows: kolik zápasů BetExploreru se mělo spárovat
+> :param allow_unmatched: zápas bez protějšku chybou není (vypisuje ho
+>     volající). Nejednoznačnost chybou zůstává vždy — ta znamená
+>     prohozené skóre, ne zpoždění zdroje.
 > :raises RuntimeError: se soupisem všech nalezených nejednoznačností
 
 
@@ -2632,8 +2700,9 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `GAME_TYPE_REGULAR` | `2` |
 | `GAME_TYPE_PLAYOFF` | `3` |
 | `FINISHED_STATES` | `('OFF', 'FINAL')` |
+| `SCHEDULED_OK` | `'OK'` |
 | `PERIOD_MARKER` | `{'REG': '', 'OT': 'AET', 'SO': 'AfP'}` |
-| `_GAME_COLUMNS` | `['nhl_game_id', 'season', 'game_type', 'game_state', 'date_et', 'start_utc', 'home_abbr', 'away_abbr', 'hom…` |
+| `_GAME_COLUMNS` | `['nhl_game_id', 'season', 'game_type', 'game_state', 'schedule_state', 'date_et', 'start_utc', 'home_abbr',…` |
 
 #### `season_id(season_start_year: int) -> int`
 
@@ -3837,6 +3906,37 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > `game_list` s `game_advanced_stats`, takže na zápas, který má jen jeden
 > z nich, featury nasčítat nemůže — a nebyla by to chyba L1.
 
+#### `vrstvy_historie(engine, pravda: pd.DataFrame, season: str, lag_od: date) -> tuple[list[Nalez], pd.DataFrame]`
+
+> Čtyři vrstvy, ze kterých se počítají featury i práh λ.
+>
+> Sdílí ji `main` (krok `kontrola`, okno zpoždění 2 dny) i
+> :func:`uplnost_pred_dnem` (krok `sazky`, bez tolerance), aby obě kontroly
+> měřily totéž stejným kódem.
+>
+> :returns: ``(nálezy, paired)`` — ``paired`` je `l0.game_list` spárovaný
+>     s NHL API, pro kontroly kurzů a skóre
+
+#### `uplnost_pred_dnem(engine, season: str, den, *, sched: pd.DataFrame | None = None) -> tuple[list[Nalez], pd.DataFrame]`
+
+> Je v databázi **každý** zápas sezóny odehraný před dnem sázky? (C2)
+>
+> Tatáž kontrola jako krok `kontrola`, jen bez okna zpoždění: díra je
+> každý dohraný zápas **striktně před** ``den``. V přípravě se čerstvá
+> díra toleruje, protože se ještě dožene; v den sázky už ne — featury by
+> vyšly o zápas pozadu (u back-to-backu ``team_b2b = 0``) a práh λ
+> z kratší historie. Nic z toho nespadne, jen se tiše vsadí na jiná čísla.
+>
+> Navíc se hlídá, že zápas, který se podle rozpisu před ``den`` hrát měl,
+> NHL API opravdu vede jako dohraný. Odložený nebo zrušený zápas
+> (``schedule_state`` jiný než ``OK``) se jen vypíše — nehrál se, do
+> historie nepatří.
+>
+> :param den: den, na který se sází (datum NHL API, tedy ET)
+> :param sched: hotový rozpis sezóny místo 32 dotazů na NHL API (testy)
+> :returns: ``(nálezy, pravda)`` — ``pravda`` = dohrané zápasy základní
+>     části striktně před ``den``, pro kontrolu historie v paměti
+
 #### `zkontroluj_kurzy_budouci(engine, season: str) -> Nalez`
 
 > Má nejbližší hrací den stažené kurzy? (jen informativně)
@@ -3864,7 +3964,7 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Právě tohle 4. 9. 2026 selhalo opačně: na disku ležel výtisk o dva měsíce
 > STARŠÍ než zdroj a nikdo o tom nevěděl.
 
-#### `vypis(nalezy: list[Nalez], lag: int) -> None`
+#### `vypis(nalezy: list[Nalez], lag: int, *, cerstve: str | None = None) -> None`
 
 > Vytiskne tabulku nálezů: vrstva, kolik mělo být, kolik je, co chybí.
 >
@@ -3873,6 +3973,8 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > výpis rostl s každým dnem sezóny a přehlušil skutečné díry.
 >
 > :param lag: okno zpoždění ve dnech, jen do hlavičky výpisu
+> :param cerstve: vlastní vysvětlivka ke sloupci „čerstvé" (kontrola
+>     v den sázky ho chápe jinak než příprava)
 
 #### `shrnuti(nalezy: list[Nalez], *, strict: bool) -> int`
 
@@ -4299,4 +4401,4 @@ Rozsah: **34 modulů, 305 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-09-30.*
+*Vygenerováno `scripts/gen_api_docs.py` 2026-10-01.*
