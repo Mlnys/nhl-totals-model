@@ -337,10 +337,14 @@ class DayRun:
     :param book_odds: hotové kurzy místo scrapu — pro zpětný běh a pro testy
     :param schedule: hotový rozpis sezóny z NHL API (`na.fetch_season`) místo
         32 dotazů v :meth:`check_history` — pro zpětný běh a pro testy
+    :param davka: ``casne`` | ``nocni`` | ``None``. Platí dávka zapsaná ve
+        vstupu (`game_input.build`); tenhle parametr ji jen **ověří** — když
+        nesedí, běh spadne dřív, než se něco stáhne
     """
 
     season: str | None = None
     game_day: pd.Timestamp | None = None
+    davka: str | None = None
     model_dir: Path = MODEL_DIR
     input_path: Path = INPUT_PATH
     engine: object | None = None
@@ -383,10 +387,23 @@ class DayRun:
         return self.features
 
     def load_input(self) -> dict:
-        """Seznam zápasů dne a z něj odvozený den a sezóna."""
+        """Seznam zápasů dne a z něj odvozený den, sezóna a dávka.
+
+        Dávka (časné / noční zápasy) se bere ze vstupu, ne z parametru: vstup
+        je to, k čemu se ručně doplnili brankáři, takže určuje, na co se sází.
+        Práh λ je pro obě dávky tentýž — historie končí předchozím hracím dnem.
+        """
         self.game_json = json.loads(Path(self.input_path).read_text())
         # Chybějící brankář se nesmí prohlédnout — viz `game_input.validate()`.
         game_input.validate(self.game_json)
+
+        ve_vstupu = self.game_json.get("davka")
+        if self.davka is not None and self.davka != ve_vstupu:
+            raise ValueError(
+                f"vstup je připravený pro dávku {ve_vstupu or 'celý den'}, běh se "
+                f"pustil pro {self.davka} — vygeneruj vstup znovu "
+                f"(`python main.py --only vstup --davka {self.davka}`)")
+        self.davka = ve_vstupu
 
         if self.game_day is None:
             self.game_day = pd.Timestamp(min(g["date"] for g in self.game_json["games"]))
@@ -394,7 +411,8 @@ class DayRun:
         # 🔴 POJISTKA (A5): den mimo nastavenou sezónu = špatný práh λ, tiše.
         season_mod.assert_day_in_season(self.game_day, self.season)
 
-        self.say(f"sází se na {self.game_day.date()} (sezóna {self.season}), "
+        self.say(f"sází se na {self.game_day.date()} (sezóna {self.season}"
+                 f"{', dávka ' + self.davka if self.davka else ''}), "
                  f"{len(self.game_json['games'])} zápasů na vstupu")
         return self.game_json
 
@@ -608,7 +626,8 @@ class DayRun:
         """
         if self.book_odds is None:
             from scripts.pipeline import upcoming_odds as uo
-            self.book_odds = uo.fetch(game_day=self.game_day, quiet=self.quiet)
+            self.book_odds = uo.fetch(game_day=self.game_day, davka=self.davka,
+                                      quiet=self.quiet)
         self.say(f"kurzy: {len(self.book_odds)} řádků (zápas × linie)")
         return self.book_odds
 

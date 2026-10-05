@@ -19,9 +19,11 @@ Rozdíl je podstatný: podle „nově přibylo" by jedno selhání znamenalo trv
 díru, kdežto takhle se výpadek dožene sám.
 
 ⚠️ **`vysledky` má jako jediný tvrdý dosah zpět.** Čistá cesta
-`/hockey/usa/nhl/results/` vrací jen posledních ~82 zápasů, tedy medián
-**10 herních dnů**. Na starší díru je `zachrana_vysledky()` (32 dotazů,
-dosah zhruba půl sezóny). Viz `docs/SCRAPING.md`.
+`/hockey/usa/nhl/results/` v běžící sezóně ukazuje **jen aktuální kalendářní
+měsíc** (v zóně stránky). Zápasy z konce předchozího měsíce, které denní běh
+nestihl, si `vysledky` dohledá sám na stránkách jejich domácích týmů
+(`_zachrana_cilena`). Na starší a větší díru je `zachrana_vysledky()`
+(32 dotazů, dosah zhruba půl sezóny). Viz `docs/SCRAPING.md`.
 """
 
 from __future__ import annotations
@@ -67,6 +69,16 @@ def vysledky(*, season_start_year: int | None = None, engine=None,
 
     Denní běh = **1 dotaz na BetExplorer + 1–4 na NHL API**. Dřív se stahovala
     celá sezóna (~1 MB, 1 312 zápasů) při každém běhu.
+
+    Dohraný zápas, který na stránce není, se řeší ve dvou krocích:
+
+    1. **Je už v `l0.game_list`?** Pak to díra není (`_uz_v_databazi`). Dřív se
+       takový zápas hlásil jako chybějící a radila se záchranná cesta.
+    2. **Není ani tam** → cílená záchrana ze stránek domácích týmů
+       (`_zachrana_cilena`). Typicky po přelomu měsíce: časné zápasy
+       posledního dne měsíce se dohrají až po denním běhu a druhý den je
+       stránka, která ukazuje jen nový měsíc, už nevypíše. Co nedohledá ani
+       záchrana, se vypíše 🔴 a zachytí to kontrola úplnosti před sázkou.
     """
     engine = engine or get_engine()
     rok = season_start_year or current_season_start_year()
@@ -106,10 +118,22 @@ def vysledky(*, season_start_year: int | None = None, engine=None,
 
     chybi = played[~played["nhl_game_id"].isin(paired["nhl_game_id"])]
     if len(chybi):
-        _say(f"\n⚠️  {len(chybi)} dohraných zápasů nemá ID z BetExploreru:", quiet)
+        chybi = chybi[~chybi["nhl_game_id"].isin(_uz_v_databazi(engine, season, played))]
+    if len(chybi):
+        _say(f"\n⚠️  {len(chybi)} dohraných zápasů není na stránce ani v databázi:", quiet)
         _say(chybi[["date_et", "home_team", "away_team", "score"]]
              .to_string(index=False), quiet)
-        _say("   → díra starší než ~82 zápasů: pusť `l0.zachrana_vysledky()`", quiet)
+        zachrana = _zachrana_cilena(chybi, rok, quiet)
+        _say(f"   ze stránek týmů dohledáno {len(zachrana)} z {len(chybi)}", quiet)
+        if len(zachrana):
+            paired = pd.concat([paired, zachrana], ignore_index=True)
+        chybi = chybi[~chybi["nhl_game_id"].isin(zachrana["nhl_game_id"])]
+        if len(chybi):
+            _say(f"🔴 {len(chybi)} zápasů se nedohledalo ani na stránkách týmů:", quiet)
+            _say(chybi[["date_et", "home_team", "away_team", "score"]]
+                 .to_string(index=False), quiet)
+            _say("   → plná záchrana: `l0.zachrana_vysledky()`; do té doby se "
+                 "kvůli neúplné historii nesází", quiet)
 
     df = paired.rename(columns={"betexplorer_match_id": "game_id"}).copy()
     df["season"] = season
@@ -127,6 +151,39 @@ def vysledky(*, season_start_year: int | None = None, engine=None,
             df=out, table_name="game_list", primary_key=["game_id"],
             schema="l0", conn_string=get_conn_string())
     return out
+
+
+def _uz_v_databazi(engine, season: str, played: pd.DataFrame) -> pd.Series:
+    """NHL ID dohraných zápasů, které už v `l0.game_list` jsou.
+
+    `l0.game_list` NHL ID nenese (L0 je zrcadlo zdroje), takže se uložené
+    řádky párují na rozpis týmž pravidlem jako stránka: domácí, hosté, datum
+    s posunem 0 nebo +1 den a skóre.
+    """
+    db = pd.read_sql(
+        "select game_id, teams, score, date from l0.game_list where season = %(s)s",
+        engine, params={"s": season})
+    if db.empty:
+        return pd.Series(dtype="int64")
+    db[["home_team", "away_team"]] = db["teams"].str.split(" - ", n=1, expand=True)
+    db = db.rename(columns={"game_id": "betexplorer_match_id"})
+    return bx.pair_with_nhl_schedule(db, played)["nhl_game_id"]
+
+
+def _zachrana_cilena(chybi: pd.DataFrame, rok: int, quiet: bool = False) -> pd.DataFrame:
+    """Dohledá chybějící zápasy na stránkách jejich **domácích** týmů.
+
+    Na rozdíl od `zachrana_vysledky()` se neptá na všech 32 týmů, jen na ty,
+    kterých se díra týká: sitemapa a jedna stránka na tým. Páruje se týmž
+    pravidlem jako výpis sezóny, ale jen proti chybějícím zápasům, takže
+    nic jiného nepřidá.
+    """
+    abbrs = sorted(set(chybi["home_abbr"]))
+    _say(f"   → cílená záchrana ze stránek týmů: {', '.join(abbrs)}", quiet)
+    web = bx.fetch_all_team_results(abbrs=abbrs)
+    web = web[web["stage"].fillna("").str.endswith("Main")].copy()
+    web["date"] = web["date_raw"].apply(normalize_date, season_start_year=rok)
+    return bx.pair_with_nhl_schedule(web, chybi)
 
 
 def zachrana_vysledky(*, season_start_year: int | None = None, engine=None,

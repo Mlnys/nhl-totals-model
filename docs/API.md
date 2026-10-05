@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -86,6 +86,22 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > což je správně, protože bez nich by ``opp_backup_goalie`` vyšlo 1 u všech
 > zápasů a nic by to neohlásilo.
 >
+> Dva běhy za den: časné a noční zápasy
+> -------------------------------------
+> O víkendech začíná část zápasů odpoledne nebo večer našeho času. Aby se
+> brankáři nočních zápasů nehádali půl dne dopředu, dá se den rozdělit
+> (rozhodnuto 5. 10. 2026)::
+>
+>     python main.py --only kurzy --davka casne    # odpoledne
+>     python main.py priprava --davka casne        # data + vstup jen časných
+>     python main.py sazky                         # dávku si přečte ze vstupu
+>     python main.py --only kurzy --davka nocni    # večer
+>     python main.py --only vstup --davka nocni    # vstup jen nočních zápasů
+>     python main.py sazky
+>
+> ``priprava`` se pouští jednou denně; mezi dávkami se nic nedohání. Bez
+> ``--davka`` je všechno jako dřív, tedy celý den najednou.
+>
 > Notebooky vedle produkce
 > ------------------------
 > 🟢 **Od 17. 9. 2026 volá tenhle skript výhradně moduly `scripts/pipeline/`.**
@@ -144,9 +160,11 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > zápas 3,0× za sezónu místo jednou. Pouští se ručně:
 > ``python main.py --only kurzy-historie``.
 
-#### `krok_kurzy() -> None`
+#### `krok_kurzy(davka: str | None = None) -> None`
 
 > Kurzy nejbližšího hracího dne → `l0.odds_upcoming`, bez predikce.
+>
+> S ``davka`` jen zápasy jedné dávky (časné / noční), jinak celý den.
 >
 > Den určuje NHL API (`uo.next_game_day()`), tedy stejně jako šablonu
 > vstupu v kroku `vstup`. Zapisuje se jen změna proti poslednímu snímku,
@@ -202,17 +220,19 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > 🔴 **Selhání tady zastaví celý běh.** Je to záměr: nesázet je levnější
 > než sázet podle prahu z neúplné historie.
 
-#### `krok_vstup() -> None`
+#### `krok_vstup(davka: str | None = None) -> None`
 
 > Šablona `input/input.json` na nejbližší hrací den z NHL API.
 >
 > Předvyplní všechno kromě brankářů. Ty zůstávají ruční záměrně.
+> S ``davka`` jen zápasy jedné dávky; dávka se zapíše do vstupu.
 
-#### `krok_sazky(*, write_db: bool = True, quiet: bool = False) -> None`
+#### `krok_sazky(*, write_db: bool = True, quiet: bool = False, davka: str | None = None) -> None`
 
 > Kurzy, predikce a výběr sázek — varianta A.
 >
 > Tohle je **týž kód**, jaký volá `v1_L2_production_prediction.ipynb`.
+> Dávku bere ze vstupu; ``davka`` ji jen ověří.
 
 #### class `Krok`
 
@@ -292,10 +312,19 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > u každého zápasu — tiše a u všech stejně. Proto :func:`validate` chybějícího
 > brankáře hlásí jako chybu a produkční běh na něj spadne.
 >
+> Dávky (rozhodnuto 5. 10. 2026)
+> ---------------------------------
+> O víkendech začíná část zápasů odpoledne nebo večer našeho času, zbytek
+> v noci. Kdo chystá vstup na zápas v 19:00, musel by brankáře nočních zápasů
+> hádat zhruba 12 hodin dopředu. ``--davka casne | nocni`` proto vezme jen
+> zápasy jedné dávky (`filtr_davky`) a dávku zapíše do vstupu; `DayRun` ji
+> odtud převezme. Bez ``--davka`` je to celý den jako dřív.
+>
 > Spuštění
 > --------
 > ``python -m scripts.pipeline.game_input``              — nejbližší hrací den
 > ``python -m scripts.pipeline.game_input --day 2026-09-29``
+> ``python -m scripts.pipeline.game_input --davka casne`` — jen časné zápasy
 > ``python -m scripts.pipeline.game_input --check``      — jen zkontroluje stávající
 
 **Konstanty**
@@ -306,17 +335,40 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `INPUT_PATH` | `PROJECT_ROOT / 'input' / 'input.json'` |
 | `ARCHIVE_DIR` | `PROJECT_ROOT / 'input' / 'archiv_inputs'` |
 | `GOALIE_SOURCES` | `['MoneyPuck game-level (hlavní, udává i procento)', 'https://www.dailyfaceoff.com/starting-goalies', 'https…` |
+| `DAVKY` | `('casne', 'nocni')` |
+| `ZONA` | `ZoneInfo('Europe/Prague')` |
 
 #### class `MissingGoalies(RuntimeError)`
 
 > Vstup nemá vyplněné brankáře — nesmí se s ním počítat.
 
-#### `build(game_day, *, previous: dict | None = None) -> dict`
+#### `casne_zapasy(sched: pd.DataFrame) -> pd.Series`
 
-> Šablona vstupu pro jeden hrací den.
+> Které zápasy rozpisu patří do časné dávky.
+>
+> Časný = začátek v našem čase před hranicí ``davka.hranice`` (config)
+> **v den hracího dne podle NHL** (``date_et``). Noční zápas v 01:00 SEČ
+> tedy patří k témuž hracímu dni jako ten v 19:00 předchozího večera, jen
+> do jiné dávky. Hranice se skládá jako místní čas a teprve pak lokalizuje,
+> takže ji nepřesune ani den změny času.
+
+#### `filtr_davky(sched: pd.DataFrame, davka: str | None) -> pd.DataFrame`
+
+> Zápasy rozpisu jedné dávky; ``None`` = celý den beze změny.
+>
+> Jediné místo, které o dávce rozhoduje — volá ho `build()` i stahování
+> kurzů (`upcoming_odds.schedule`), aby vstup a kurzy nemohly vzít každý
+> jiné zápasy.
+
+#### `build(game_day, *, previous: dict | None = None, davka: str | None = None) -> dict`
+
+> Šablona vstupu pro jeden hrací den, případně jen pro jednu dávku.
 >
 > ``previous`` umožňuje přenést už vyplněné brankáře, když se šablona
 > generuje na týž den znovu (například když se ráno přidal zápas).
+>
+> :raises ValueError: den nemá zápas základní části, nebo zvolená dávka
+>     ten den nemá žádný zápas
 
 #### `validate(data: dict) -> None`
 
@@ -334,7 +386,8 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Zapíše vstup a předchozí verzi odloží do archivu.
 >
 > Archiv je tu proto, aby šlo zpětně doložit, **s jakým vstupem** se ten den
-> počítalo — hlavně které brankáře jsme čekali.
+> počítalo — hlavně které brankáře jsme čekali. Dávka je v názvu souboru,
+> jinak by noční vstup přepsal v archivu časný téhož dne.
 
 #### `main(argv: list[str] | None = None) -> int`
 
@@ -434,9 +487,11 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > díru, kdežto takhle se výpadek dožene sám.
 >
 > ⚠️ **`vysledky` má jako jediný tvrdý dosah zpět.** Čistá cesta
-> `/hockey/usa/nhl/results/` vrací jen posledních ~82 zápasů, tedy medián
-> **10 herních dnů**. Na starší díru je `zachrana_vysledky()` (32 dotazů,
-> dosah zhruba půl sezóny). Viz `docs/SCRAPING.md`.
+> `/hockey/usa/nhl/results/` v běžící sezóně ukazuje **jen aktuální kalendářní
+> měsíc** (v zóně stránky). Zápasy z konce předchozího měsíce, které denní běh
+> nestihl, si `vysledky` dohledá sám na stránkách jejich domácích týmů
+> (`_zachrana_cilena`). Na starší a větší díru je `zachrana_vysledky()`
+> (32 dotazů, dosah zhruba půl sezóny). Viz `docs/SCRAPING.md`.
 
 **Konstanty**
 
@@ -467,6 +522,33 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > Denní běh = **1 dotaz na BetExplorer + 1–4 na NHL API**. Dřív se stahovala
 > celá sezóna (~1 MB, 1 312 zápasů) při každém běhu.
+>
+> Dohraný zápas, který na stránce není, se řeší ve dvou krocích:
+>
+> 1. **Je už v `l0.game_list`?** Pak to díra není (`_uz_v_databazi`). Dřív se
+>    takový zápas hlásil jako chybějící a radila se záchranná cesta.
+> 2. **Není ani tam** → cílená záchrana ze stránek domácích týmů
+>    (`_zachrana_cilena`). Typicky po přelomu měsíce: časné zápasy
+>    posledního dne měsíce se dohrají až po denním běhu a druhý den je
+>    stránka, která ukazuje jen nový měsíc, už nevypíše. Co nedohledá ani
+>    záchrana, se vypíše 🔴 a zachytí to kontrola úplnosti před sázkou.
+
+#### `_uz_v_databazi(engine, season: str, played: pd.DataFrame) -> pd.Series` *(soukromá)*
+
+> NHL ID dohraných zápasů, které už v `l0.game_list` jsou.
+>
+> `l0.game_list` NHL ID nenese (L0 je zrcadlo zdroje), takže se uložené
+> řádky párují na rozpis týmž pravidlem jako stránka: domácí, hosté, datum
+> s posunem 0 nebo +1 den a skóre.
+
+#### `_zachrana_cilena(chybi: pd.DataFrame, rok: int, quiet: bool = False) -> pd.DataFrame` *(soukromá)*
+
+> Dohledá chybějící zápasy na stránkách jejich **domácích** týmů.
+>
+> Na rozdíl od `zachrana_vysledky()` se neptá na všech 32 týmů, jen na ty,
+> kterých se díra týká: sitemapa a jedna stránka na tým. Páruje se týmž
+> pravidlem jako výpis sezóny, ale jen proti chybějícím zápasům, takže
+> nic jiného nepřidá.
 
 #### `zachrana_vysledky(*, season_start_year: int | None = None, engine = None, quiet: bool = False) -> pd.DataFrame`
 
@@ -815,6 +897,9 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > :param book_odds: hotové kurzy místo scrapu — pro zpětný běh a pro testy
 > :param schedule: hotový rozpis sezóny z NHL API (`na.fetch_season`) místo
 >     32 dotazů v :meth:`check_history` — pro zpětný běh a pro testy
+> :param davka: ``casne`` | ``nocni`` | ``None``. Platí dávka zapsaná ve
+>     vstupu (`game_input.build`); tenhle parametr ji jen **ověří** — když
+>     nesedí, běh spadne dřív, než se něco stáhne
 
 ##### `DayRun.say(self, msg: str) -> None`
 
@@ -830,7 +915,11 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ##### `DayRun.load_input(self) -> dict`
 
-> Seznam zápasů dne a z něj odvozený den a sezóna.
+> Seznam zápasů dne a z něj odvozený den, sezóna a dávka.
+>
+> Dávka (časné / noční zápasy) se bere ze vstupu, ne z parametru: vstup
+> je to, k čemu se ručně doplnili brankáři, takže určuje, na co se sází.
+> Práh λ je pro obě dávky tentýž — historie končí předchozím hracím dnem.
 
 ##### `DayRun.load_l0(self) -> pd.DataFrame`
 
@@ -1372,7 +1461,7 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Notebook si mezivýsledky zobrazuje sám (vrácený DataFrame), takže by
 > dvojí výpis jen překážel; `main.py` naopak chce vidět, co se děje.
 
-#### `schedule(game_day) -> pd.DataFrame`
+#### `schedule(game_day, davka: str | None = None) -> pd.DataFrame`
 
 > Zápasy hracího dne podle NHL API — **autorita na to, co do dne patří**.
 >
@@ -1382,14 +1471,17 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > 29. 9. a čtyři na 30. 9. (01:00–04:30 SEČ). `op.next_game_day()` by tedy
 > na zahajovací večer nabídl **jediný zápas z pěti** a zbylé čtyři by přiřadil
 > dalšímu dni — tiše, bez jediného varování.
+>
+> ``davka`` (``casne`` | ``nocni``) nechá jen zápasy jedné dávky, týmž
+> `game_input.filtr_davky` jako vstup; ``None`` = celý den.
 
 #### `next_game_day(*, today: date | None = None, horizon: int = 10) -> date | None`
 
 > Nejbližší den se zápasem základní části, podle NHL API.
 
-#### `scrape(*, game_day, goal_lines = None, quiet: bool = False) -> pd.DataFrame`
+#### `scrape(*, game_day, goal_lines = None, davka: str | None = None, quiet: bool = False) -> pd.DataFrame`
 
-> Stáhne kurzy po sázkovkách pro jeden hrací den.
+> Stáhne kurzy po sázkovkách pro jeden hrací den, případně jednu dávku.
 >
 > Postup je záměrně „NHL API první": seznam zápasů dne dodá NHL API,
 > OddsPortal se na něj **napáruje** přes `op.pair_with_nhl_schedule()`
@@ -1451,12 +1543,14 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > protože tabulka je append-only. ``before`` ten výběr omezí na okamžik
 > v minulosti — tím se dá zrekonstruovat, co bylo vidět v době rozhodování.
 
-#### `fetch(*, game_day, goal_lines = None, use_db: bool = False, store_db: bool = True, quiet: bool = False) -> pd.DataFrame`
+#### `fetch(*, game_day, goal_lines = None, davka: str | None = None, use_db: bool = False, store_db: bool = True, quiet: bool = False) -> pd.DataFrame`
 
 > Kurzy pro denní běh: stáhnout (nebo načíst), zkontrolovat, agregovat.
 >
 > Tohle volá `l2_production.DayRun.odds()`. Vrací **nejlepší kurz** na
 > (zápas, linii) i se jménem sázkovky, tedy tvar, ve kterém se dá sázet.
+> ``davka`` omezí stahování na zápasy jedné dávky; z databáze se čte celý
+> den a na dávku ho zúží až spojení se vstupem v `DayRun.evaluate`.
 
 
 ---
@@ -1532,7 +1626,8 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Stage ID je **vázané na sezónu** — ``Main`` je pro 2025/26 ``0jOuaH85``,
 > pro 2024/25 ``EiRF9iJ9`` atd. Natvrdo zapsaná hodnota proto pro jinou sezónu
 > neplatí a musí se detekovat. Bez parametru ``stage`` vrátí stránka jen
-> posledních zhruba 82 zápasů.
+> část sezóny: v běžící sezóně aktuální kalendářní měsíc, po jejím konci
+> zhruba posledních 82 zápasů.
 
 #### `main_stage_id(season_start_year: int) -> str`
 
@@ -1557,10 +1652,11 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > Dvě vlastnosti, se kterými se musí počítat — obě naměřené, ne odhadnuté:
 >
-> 1. **Vrací jen posledních ~82 zápasů.** Přes sezóny 2024/25 a 2025/26 to
->    vychází zhruba na 10 herních dnů zpět (medián), v hustém programu
->    o 15–16 zápasech denně na 5–6. Denní běh to pokryje s velkou rezervou;
->    výpadek delší než týden ne — na to je `fetch_team_results()`.
+> 1. **V běžící sezóně vrací jen aktuální kalendářní měsíc** (v zóně
+>    stránky). Údaj „posledních ~82 zápasů" se naměřil mimo sezónu a v ní
+>    neplatí. Den po přelomu měsíce tedy na stránce chybí zápasy posledního
+>    dne předchozího měsíce, které se dohrály až po denním běhu. Ty a delší
+>    výpadky řeší `fetch_team_results()`.
 > 2. **Míchá stage.** Na stránce jsou vedle základní části i pre-season
 >    a playoff (kontrola 1. 9. 2026 vrátila 82 zápasů, všechny playoff).
 >    Filtr na základní část proto **nesmí** stát na téhle stránce; dělá ho
@@ -1648,8 +1744,10 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > pokryje `fetch_recent_results()`. Zápas přijde dvakrát (od obou týmů),
 > duplicity se zahazují.
 >
-> **Nepouštět z cronu.** Denní běh je jeden dotaz; tohle je pro případ, kdy
-> denní běh delší dobu nevycházel a v ``l0.game_list`` je díra.
+> **Se všemi týmy nepouštět z cronu.** To je pro případ, kdy denní běh
+> delší dobu nevycházel a v ``l0.game_list`` je díra. Denní běh ji volá jen
+> s ``abbrs`` týmů, jejichž zápas na výsledkové stránce chybí — typicky po
+> přelomu měsíce, sitemapa a jedna až tři stránky.
 
 #### `parse_score(score: str) -> tuple[int, int] | None`
 
@@ -4401,4 +4499,4 @@ Rozsah: **34 modulů, 308 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-10-01.*
+*Vygenerováno `scripts/gen_api_docs.py` 2026-10-05.*

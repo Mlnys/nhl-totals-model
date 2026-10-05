@@ -19,6 +19,22 @@ a vybírá se nejpravděpodobnější varianta. Proto::
 což je správně, protože bez nich by ``opp_backup_goalie`` vyšlo 1 u všech
 zápasů a nic by to neohlásilo.
 
+Dva běhy za den: časné a noční zápasy
+-------------------------------------
+O víkendech začíná část zápasů odpoledne nebo večer našeho času. Aby se
+brankáři nočních zápasů nehádali půl dne dopředu, dá se den rozdělit
+(rozhodnuto 5. 10. 2026)::
+
+    python main.py --only kurzy --davka casne    # odpoledne
+    python main.py priprava --davka casne        # data + vstup jen časných
+    python main.py sazky                         # dávku si přečte ze vstupu
+    python main.py --only kurzy --davka nocni    # večer
+    python main.py --only vstup --davka nocni    # vstup jen nočních zápasů
+    python main.py sazky
+
+``priprava`` se pouští jednou denně; mezi dávkami se nic nedohání. Bez
+``--davka`` je všechno jako dřív, tedy celý den najednou.
+
 Notebooky vedle produkce
 ------------------------
 🟢 **Od 17. 9. 2026 volá tenhle skript výhradně moduly `scripts/pipeline/`.**
@@ -94,8 +110,10 @@ def krok_kurzy_historie() -> None:
     l0.kurzy_historie()
 
 
-def krok_kurzy() -> None:
+def krok_kurzy(davka: str | None = None) -> None:
     """Kurzy nejbližšího hracího dne → `l0.odds_upcoming`, bez predikce.
+
+    S ``davka`` jen zápasy jedné dávky (časné / noční), jinak celý den.
 
     Den určuje NHL API (`uo.next_game_day()`), tedy stejně jako šablonu
     vstupu v kroku `vstup`. Zapisuje se jen změna proti poslednímu snímku,
@@ -113,7 +131,7 @@ def krok_kurzy() -> None:
         print("⚠️  V nejbližších 10 dnech nemá NHL API žádný zápas základní "
               "části — mimo sezónu je to správná odpověď.")
         return
-    uo.fetch(game_day=day)
+    uo.fetch(game_day=day, davka=davka)
 
 
 def krok_l1() -> None:
@@ -177,22 +195,27 @@ def krok_kontrola() -> None:
             "(detaily viz výpis výš; jednotlivý krok jde pustit `--only …`)")
 
 
-def krok_vstup() -> None:
+def krok_vstup(davka: str | None = None) -> None:
     """Šablona `input/input.json` na nejbližší hrací den z NHL API.
 
     Předvyplní všechno kromě brankářů. Ty zůstávají ruční záměrně.
+    S ``davka`` jen zápasy jedné dávky; dávka se zapíše do vstupu.
     """
     from scripts.pipeline import game_input
-    game_input.main([])
+    rc = game_input.main(["--davka", davka] if davka else [])
+    if rc:
+        raise RuntimeError("šablona vstupu se nepodařila (viz výpis výš)")
 
 
-def krok_sazky(*, write_db: bool = True, quiet: bool = False) -> None:
+def krok_sazky(*, write_db: bool = True, quiet: bool = False,
+               davka: str | None = None) -> None:
     """Kurzy, predikce a výběr sázek — varianta A.
 
     Tohle je **týž kód**, jaký volá `v1_L2_production_prediction.ipynb`.
+    Dávku bere ze vstupu; ``davka`` ji jen ověří.
     """
     from scripts.pipeline.l2_production import DayRun
-    run = DayRun(quiet=quiet)
+    run = DayRun(quiet=quiet, davka=davka)
     run.run(write_db=write_db)
 
 
@@ -286,16 +309,23 @@ def main(argv: list[str] | None = None) -> int:
                     help="jen vypíše, co by se spustilo")
     ap.add_argument("--no-db", action="store_true",
                     help="nezapisovat výsledky do l2")
+    ap.add_argument("--davka", choices=["casne", "nocni"],
+                    help="jen časné, nebo jen noční zápasy dne (kroky vstup, "
+                         "kurzy; sazky ji ověří proti vstupu)")
     args = ap.parse_args(argv)
+
+    if args.davka:
+        KROKY_PODLE_JMENA["vstup"].fn = lambda: krok_vstup(davka=args.davka)
+        KROKY_PODLE_JMENA["kurzy"].fn = lambda: krok_kurzy(davka=args.davka)
+    if args.no_db or args.davka:
+        KROKY_PODLE_JMENA["sazky"].fn = lambda: krok_sazky(
+            write_db=not args.no_db, davka=args.davka)
 
     if args.only:
         if args.only not in KROKY_PODLE_JMENA:
             ap.error(f"neznámý krok {args.only!r}; "
                      f"k dispozici: {', '.join(KROKY_PODLE_JMENA)}")
         return spust([KROKY_PODLE_JMENA[args.only]], dry_run=args.dry_run)
-
-    if args.no_db:
-        KROKY_PODLE_JMENA["sazky"].fn = lambda: krok_sazky(write_db=False)
 
     faze = {"priprava": ["priprava"], "sazky": ["sazky"],
             "vse": ["priprava", "sazky"]}[args.faze]

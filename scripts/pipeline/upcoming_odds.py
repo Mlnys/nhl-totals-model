@@ -52,6 +52,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
+from scripts.pipeline import game_input
 from scripts.utils import betting as bt
 from scripts.utils import nhl_api as na
 from scripts.utils import oddsportal as op
@@ -82,7 +83,7 @@ _EMPTY = ["event_id", "nhl_game_id", "goal_line", "bookmaker", "over", "under",
           *GAME_KEY, "game_date"]
 
 
-def schedule(game_day) -> pd.DataFrame:
+def schedule(game_day, davka: str | None = None) -> pd.DataFrame:
     """Zápasy hracího dne podle NHL API — **autorita na to, co do dne patří**.
 
     🔴 Datum z OddsPortalu se k tomu použít NESMÍ. Časy jsou v zóně
@@ -91,11 +92,15 @@ def schedule(game_day) -> pd.DataFrame:
     29. 9. a čtyři na 30. 9. (01:00–04:30 SEČ). `op.next_game_day()` by tedy
     na zahajovací večer nabídl **jediný zápas z pěti** a zbylé čtyři by přiřadil
     dalšímu dni — tiše, bez jediného varování.
+
+    ``davka`` (``casne`` | ``nocni``) nechá jen zápasy jedné dávky, týmž
+    `game_input.filtr_davky` jako vstup; ``None`` = celý den.
     """
     sched = na.fetch_day(game_day)
     if sched.empty:
         return sched
-    return sched[sched["game_type"] == na.GAME_TYPE_REGULAR].reset_index(drop=True)
+    sched = sched[sched["game_type"] == na.GAME_TYPE_REGULAR].reset_index(drop=True)
+    return game_input.filtr_davky(sched, davka)
 
 
 def next_game_day(*, today: date | None = None, horizon: int = 10) -> date | None:
@@ -108,8 +113,9 @@ def next_game_day(*, today: date | None = None, horizon: int = 10) -> date | Non
     return None
 
 
-def scrape(*, game_day, goal_lines=None, quiet: bool = False) -> pd.DataFrame:
-    """Stáhne kurzy po sázkovkách pro jeden hrací den.
+def scrape(*, game_day, goal_lines=None, davka: str | None = None,
+           quiet: bool = False) -> pd.DataFrame:
+    """Stáhne kurzy po sázkovkách pro jeden hrací den, případně jednu dávku.
 
     Postup je záměrně „NHL API první": seznam zápasů dne dodá NHL API,
     OddsPortal se na něj **napáruje** přes `op.pair_with_nhl_schedule()`
@@ -122,12 +128,14 @@ def scrape(*, game_day, goal_lines=None, quiet: bool = False) -> pd.DataFrame:
     if goal_lines is None:
         goal_lines = get_setting("scrape.goal_lines")
 
-    sched = schedule(game_day)
+    sched = schedule(game_day, davka)
+    v_davce = f" (dávka {davka})" if davka else ""
     if sched.empty:
-        _say(f"⚠️  NHL API nemá na {pd.Timestamp(game_day).date()} "
+        _say(f"⚠️  NHL API nemá na {pd.Timestamp(game_day).date()}{v_davce} "
              f"žádný zápas základní části.", quiet)
         return pd.DataFrame(columns=_EMPTY)
-    _say(f"NHL API: {len(sched)} zápasů na {pd.Timestamp(game_day).date()}", quiet)
+    _say(f"NHL API: {len(sched)} zápasů na {pd.Timestamp(game_day).date()}{v_davce}",
+         quiet)
 
     with op.driver() as d:
         upcoming = op.fetch_upcoming(d)
@@ -303,18 +311,22 @@ def load(game_day, *, before=None, engine=None) -> pd.DataFrame:
     return df.rename(columns={"over_odds": "over", "under_odds": "under"})
 
 
-def fetch(*, game_day, goal_lines=None, use_db: bool = False,
-          store_db: bool = True, quiet: bool = False) -> pd.DataFrame:
+def fetch(*, game_day, goal_lines=None, davka: str | None = None,
+          use_db: bool = False, store_db: bool = True,
+          quiet: bool = False) -> pd.DataFrame:
     """Kurzy pro denní běh: stáhnout (nebo načíst), zkontrolovat, agregovat.
 
     Tohle volá `l2_production.DayRun.odds()`. Vrací **nejlepší kurz** na
     (zápas, linii) i se jménem sázkovky, tedy tvar, ve kterém se dá sázet.
+    ``davka`` omezí stahování na zápasy jedné dávky; z databáze se čte celý
+    den a na dávku ho zúží až spojení se vstupem v `DayRun.evaluate`.
     """
     if use_db:
         books = load(game_day)
         _say(f"kurzy z databáze (nejnovější snímek): {len(books)} řádků", quiet)
     else:
-        books = scrape(game_day=game_day, goal_lines=goal_lines, quiet=quiet)
+        books = scrape(game_day=game_day, goal_lines=goal_lines, davka=davka,
+                       quiet=quiet)
         if store_db and not books.empty:
             store(books, quiet=quiet)
 

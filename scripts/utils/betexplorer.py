@@ -85,7 +85,8 @@ def detect_stages(season_start_year: int) -> dict[str, str]:
     Stage ID je **vázané na sezónu** — ``Main`` je pro 2025/26 ``0jOuaH85``,
     pro 2024/25 ``EiRF9iJ9`` atd. Natvrdo zapsaná hodnota proto pro jinou sezónu
     neplatí a musí se detekovat. Bez parametru ``stage`` vrátí stránka jen
-    posledních zhruba 82 zápasů.
+    část sezóny: v běžící sezóně aktuální kalendářní měsíc, po jejím konci
+    zhruba posledních 82 zápasů.
     """
     html = _get(f"{BASE_URL}/hockey/usa/{season_slug(season_start_year)}/results/")
     stages: dict[str, str] = {}
@@ -184,10 +185,11 @@ def fetch_recent_results(season_start_year: int | None = None) -> pd.DataFrame:
 
     Dvě vlastnosti, se kterými se musí počítat — obě naměřené, ne odhadnuté:
 
-    1. **Vrací jen posledních ~82 zápasů.** Přes sezóny 2024/25 a 2025/26 to
-       vychází zhruba na 10 herních dnů zpět (medián), v hustém programu
-       o 15–16 zápasech denně na 5–6. Denní běh to pokryje s velkou rezervou;
-       výpadek delší než týden ne — na to je `fetch_team_results()`.
+    1. **V běžící sezóně vrací jen aktuální kalendářní měsíc** (v zóně
+       stránky). Údaj „posledních ~82 zápasů" se naměřil mimo sezónu a v ní
+       neplatí. Den po přelomu měsíce tedy na stránce chybí zápasy posledního
+       dne předchozího měsíce, které se dohrály až po denním běhu. Ty a delší
+       výpadky řeší `fetch_team_results()`.
     2. **Míchá stage.** Na stránce jsou vedle základní části i pre-season
        a playoff (kontrola 1. 9. 2026 vrátila 82 zápasů, všechny playoff).
        Filtr na základní část proto **nesmí** stát na téhle stránce; dělá ho
@@ -392,8 +394,10 @@ def fetch_all_team_results(
     pokryje `fetch_recent_results()`. Zápas přijde dvakrát (od obou týmů),
     duplicity se zahazují.
 
-    **Nepouštět z cronu.** Denní běh je jeden dotaz; tohle je pro případ, kdy
-    denní běh delší dobu nevycházel a v ``l0.game_list`` je díra.
+    **Se všemi týmy nepouštět z cronu.** To je pro případ, kdy denní běh
+    delší dobu nevycházel a v ``l0.game_list`` je díra. Denní běh ji volá jen
+    s ``abbrs`` týmů, jejichž zápas na výsledkové stránce chybí — typicky po
+    přelomu měsíce, sitemapa a jedna až tři stránky.
     """
     pages = nhl_team_pages(abbrs) if pages is None else pages
     frames = []

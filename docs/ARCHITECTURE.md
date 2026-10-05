@@ -118,7 +118,7 @@ flowchart TB
 | zdroj | co dodává | jak často | dosah zpět | modul |
 |---|---|---|---|---|
 | **NHL API** | které zápasy patří do základní části (`gameType == 2`), datum, skóre, boxscore s brankáři | denně, 1–4 dotazy | **celá sezóna** | `utils/nhl_api.py`, `nhlpy` |
-| **BetExplorer** `/results/` | `betexplorer_match_id` — primární klíč `l0.game_list` | denně, **1 dotaz** | 🔴 **~82 zápasů ≈ 10 herních dnů** | `utils/betexplorer.py` |
+| **BetExplorer** `/results/` | `betexplorer_match_id` — primární klíč `l0.game_list` | denně, **1 dotaz** (po přelomu měsíce + stránky dotčených týmů) | 🔴 **v běžící sezóně jen aktuální kalendářní měsíc**; zbytek ze stránek týmů | `utils/betexplorer.py` |
 | **BetExplorer** `/match-odds-old/` | historické kurzy po sázkovkách | ⚠️ **čtvrtletně**, ne denně | archiv bez omezení | `utils/betexplorer.py` |
 | **MoneyPuck** | pokročilé statistiky (xG, corsi, high-danger) | denně, podmíněně (304 / 0 B) | celá historie od 2008/09 | `utils/moneypuck.py` |
 | **OddsPortal** | 🔴 **kurzy na nadcházející zápasy** | v den sázení | ❌ **nikdy** | `utils/oddsportal.py` |
@@ -429,6 +429,22 @@ kroku další **nespouštějí**.
 |---|---|---|
 | start sezóny → ~31. 10. | **stačí 1× týdně** | pravidlo v tom okně **nesází vůbec**; data jdou dohnat |
 | od ~1. 11. | **v den, kdy se chce sázet** | kvůli kurzům — ty se zpětně stáhnout nedají |
+
+### Dvě dávky za den: časné a noční zápasy
+
+O víkendech a svátcích začíná část zápasů odpoledne nebo večer našeho času,
+zbytek v noci. Jeden běh by pak buď hádal brankáře nočních zápasů půl dne
+dopředu, nebo propásl časné. `--davka casne | nocni` proto omezí kroky
+`vstup` a `kurzy` na jednu dávku; `sazky` si ji přečte ze vstupu
+(`input.json` nese klíč `davka`) a nesouhlas odmítne.
+
+| | |
+|---|---|
+| kde se rozhoduje | jediná funkce `game_input.filtr_davky()`, hranice v `config.yaml` (`davka.hranice`) |
+| od čeho se počítá | od data hracího dne **podle NHL (ET)**, ne od kalendářního dne u nás |
+| práh λ | **jeden na hrací den** pro obě dávky — historie končí předchozím hracím dnem, časné zápasy téhož dne do noční dávky nevstoupí |
+| `priprava` | jednou denně, před první dávkou |
+| archiv vstupu | `input_{den}_{dávka}.json`, aby se dávky téhož dne nepřepsaly |
 
 ---
 

@@ -70,11 +70,30 @@ results:
   # v l0.game_list, takže několikadenní výpadek běhu se dožene sám. Tři dny
   # jsou pojistka proti tomu, aby se zápas dohraný po půlnoci SEČ minul.
   #
-  # Pozor na strop z druhé strany: BetExplorer na čisté cestě vrací jen
-  # posledních ~82 zápasů, což je zhruba 10 herních dnů (v hustém programu
-  # o 15–16 zápasech denně jen 5–6). Delší výpadek už tudy dohnat nejde
-  # a řeší ho `bx.fetch_team_results()` nebo jednorázový backfill.
+  # Pozor na strop z druhé strany: BetExplorer na čisté cestě ukazuje
+  # v běžící sezóně jen aktuální kalendářní měsíc. Zápasy z konce minulého
+  # měsíce dohledá `l0.vysledky` sám na stránkách dotčených týmů; delší
+  # výpadek řeší `l0.zachrana_vysledky()`.
   days_back: 3
+
+# Dávky hracího dne (rozhodnuto 5. 10. 2026).
+#
+# O víkendech a svátcích začíná část zápasů už odpoledne nebo večer našeho
+# času, zbytek v noci. Jeden běh by pak buď hádal brankáře nočních zápasů
+# zhruba 12 hodin dopředu, nebo propásl časné zápasy. Proto se dá den rozdělit:
+#   python main.py priprava --davka casne   → brankáři jen pro časné zápasy
+#   python main.py --only vstup --davka nocni   (večer)
+# `sazky` si dávku přečte ze vstupu. Bez `--davka` se bere celý den jako dřív.
+#
+# Hranice se počítá od data hracího dne podle NHL (ET), ne od kalendářního dne
+# u nás: noční zápas v 01:00 SEČ patří ke stejnému hracímu dni jako ten
+# v 19:00 předchozího večera. Práh λ je pro obě dávky tentýž (historie končí
+# předchozím hracím dnem).
+davka:
+  # Časná dávka = začátek před touto hodinou našeho času (Europe/Prague)
+  # v den hracího dne ET. Mezi časnými (18–22 h) a nočními (00–05 h) začátky
+  # je v rozpisu 2026/27 obvykle několik hodin mezera.
+  hranice: "23:00"
 
   # Prodleva mezi dotazy na NHL API. Je to oficiální API bez robots.txt
   # a denní běh je 1–4 dotazy, takže jde spíš o slušnost než o nutnost.

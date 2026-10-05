@@ -39,6 +39,12 @@ srozumitelnou chybu. Pro delší historii zbývají stránky týmů, což jsou t
 čisté cesty, a slug i ID týmu se dohledávají v **sitemapě, kterou si
 provozovatel sám vyžádal v `robots.txt`**.
 
+Výsledková stránka v běžící sezóně ukazuje jen aktuální kalendářní měsíc.
+Zápasy posledního večera měsíce, které se dohrály až po denním běhu, proto
+denní běh dohledá na stránkách týmů, ale **jen těch, kterých se díra týká**,
+ne všech. Měsíční výpis s parametrem, který by to vyřešil jedním dotazem,
+je právě jedním ze zakázaných vzorů.
+
 **OddsPortal** zakazuje `*/feed/*`, `*/ajax-*/*` a archivní sezóny. Modul proto
 **sám nevolá žádný endpoint** — otevírá jen běžné cesty a nechá stránku, ať si
 své zdroje vyžádá sama.
