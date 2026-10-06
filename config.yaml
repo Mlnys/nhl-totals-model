@@ -76,6 +76,10 @@ results:
   # výpadek řeší `l0.zachrana_vysledky()`.
   days_back: 3
 
+  # Prodleva mezi dotazy na NHL API. Je to oficiální API bez robots.txt
+  # a denní běh je 1–4 dotazy, takže jde spíš o slušnost než o nutnost.
+  nhl_api_delay_s: 0.3
+
 # Dávky hracího dne (rozhodnuto 5. 10. 2026).
 #
 # O víkendech a svátcích začíná část zápasů už odpoledne nebo večer našeho
@@ -94,10 +98,6 @@ davka:
   # v den hracího dne ET. Mezi časnými (18–22 h) a nočními (00–05 h) začátky
   # je v rozpisu 2026/27 obvykle několik hodin mezera.
   hranice: "23:00"
-
-  # Prodleva mezi dotazy na NHL API. Je to oficiální API bez robots.txt
-  # a denní běh je 1–4 dotazy, takže jde spíš o slušnost než o nutnost.
-  nhl_api_delay_s: 0.3
 
 # Stahování MoneyPuck CSV (L0_moneypuck_data).
 #

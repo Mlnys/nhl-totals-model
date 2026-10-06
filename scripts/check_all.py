@@ -18,6 +18,8 @@ když selhala **aspoň jedna**.
 Co se kontroluje a proti čemu
 -----------------------------
 ====================  ====================================================
+`konfigurace`         jde přečíst každý klíč `config.yaml`, na který se kód
+                      ptá? (jinak spadne až krok, který ho čte)
 `pokryti`             chybí pro běžící sezónu nějaký zápas? (proti NHL API)
 `trhy`                nemíchají se v kurzech dva různé trhy? (overround < 1)
 `produkce`            počítá produkce totéž co L1 a co backtest? je notebook
@@ -40,7 +42,7 @@ a databáze přesto neodpoví, je to porucha a svítí červeně — jinak by ta
 tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 
-⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech sedm.
+⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech osm.
 
 ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -142,6 +144,66 @@ def _vyzaduj_model() -> None:
 # ══════════════════════════════════════════════════════════════════════════
 # Jednotlivé kontroly — každá vrací 0 (sedí) nebo 1 (nesedí)
 # ══════════════════════════════════════════════════════════════════════════
+
+def kontrola_konfigurace() -> int:
+    """Jde přečíst každý klíč `config.yaml`, na který se kód ptá?
+
+    Projde ``scripts/`` a ``main.py`` přes `ast`, posbírá všechna volání
+    ``get_setting("…")`` s literálem a každé zkusí přečíst. Chybějící klíč
+    se jinak projeví až v kroku, který ho čte: 6. 10. 2026 tak `priprava`
+    spadla v `vysledky` na ``KeyError: results.nhl_api_delay_s``, protože
+    nová sekce vložená doprostřed jiné sebrala klíč pod sebe. Ověřovací
+    skripty to nechytily, protože `vysledky` nevolaly.
+
+    ⚠️ Volání, jehož argument není literál, se ověřit nedá — vypíše se,
+    ale kontrolu neshodí.
+    """
+    import ast
+
+    from scripts.utils import config as cfg
+
+    koren = Path(__file__).resolve().parents[1]
+    tenhle = Path(__file__).resolve()
+    soubory = sorted((koren / "scripts").rglob("*.py")) + [koren / "main.py"]
+
+    klice: dict[str, list[str]] = {}
+    neoveritelne: list[str] = []
+    for soubor in soubory:
+        if soubor.resolve() == tenhle:
+            continue
+        strom = ast.parse(soubor.read_text(encoding="utf-8"), filename=str(soubor))
+        for uzel in ast.walk(strom):
+            if not isinstance(uzel, ast.Call):
+                continue
+            jmeno = getattr(uzel.func, "id", None) or getattr(uzel.func, "attr", None)
+            if jmeno != "get_setting":
+                continue
+            misto = f"{soubor.relative_to(koren)}:{uzel.lineno}"
+            arg = uzel.args[0] if uzel.args else None
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                klice.setdefault(arg.value, []).append(misto)
+            else:
+                neoveritelne.append(misto)
+
+    spatne = 0
+    for klic in sorted(klice):
+        try:
+            cfg.get_setting(klic)
+        except KeyError:
+            spatne += 1
+            print(f"🔴 {klic} — v {cfg.SETTINGS_PATH.name} chybí; čte ho "
+                  + ", ".join(klice[klic]))
+    for misto in neoveritelne:
+        print(f"⚠️  {misto}: klíč není literál, ověřit se nedá")
+
+    if spatne:
+        print(f"🔴 {spatne} z {len(klice)} klíčů nejde přečíst — krok, který "
+              "je čte, spadne")
+        return 1
+    print(f"   {len(klice)} klíčů z {cfg.SETTINGS_PATH.name}, všechny čitelné: "
+          + ", ".join(sorted(klice)))
+    return 0
+
 
 def kontrola_pokryti() -> int:
     """Pokrytí dat proti NHL API — rozdílem množin NHL ID.
@@ -282,6 +344,8 @@ class Kontrola:
 
 
 KONTROLY: list[Kontrola] = [
+    Kontrola("konfigurace", "každý klíč config.yaml, na který se kód ptá, existuje",
+             kontrola_konfigurace, False),
     Kontrola("pokryti", "pokrytí dat proti NHL API — nechybí zápas?",
              kontrola_pokryti, True),
     Kontrola("trhy", "nemíchají se v kurzech dva různé trhy?",

@@ -467,17 +467,21 @@ dopředu, nebo propásl časné. `--davka casne | nocni` proto omezí kroky
 ```mermaid
 flowchart LR
     subgraph CA["scripts/check_all.py — jeden příkaz, jeden exit kód"]
+        K0["konfigurace<br/>klíče config.yaml existují?"]
         K1["pokryti<br/>nechybí zápas?"]
         K2["trhy<br/>nemíchají se dva trhy?"]
         K3["produkce<br/>= L1 a = backtest?"]
         K4["dokumentace<br/>API.md = kód?"]
+        K7["leak<br/>nic privátního ve verzování?"]
         K5["pravidlo<br/>zapsané číslo sedí?"]
         K6["stara-cesta<br/>nerozbila se?"]
     end
+    K0 -->|"proti"| S0["volání get_setting v kódu<br/>(ast)"]
     K1 -->|"proti"| S1["NHL API<br/>rozdíl množin ID"]
     K2 -->|"proti"| S2["overround nejlepšího<br/>kurzu pod 1"]
     K3 -->|"proti"| S3["l1.games_features<br/>+ ast: notebooky tenké"]
     K4 -->|"proti"| S4["docstringy v kódu"]
+    K7 -->|"proti"| S7["index gitu<br/>(co by se commitlo)"]
     K5 -->|"proti"| S5["zmrazená definice<br/>(privátní vrstva)"]
     K6 -->|"proti"| S6["zapsaná čísla<br/>v REGRESE"]
 ```

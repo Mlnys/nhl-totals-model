@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -3708,6 +3708,8 @@ Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Co se kontroluje a proti čemu
 > -----------------------------
 > ====================  ====================================================
+> `konfigurace`         jde přečíst každý klíč `config.yaml`, na který se kód
+>                       ptá? (jinak spadne až krok, který ho čte)
 > `pokryti`             chybí pro běžící sezónu nějaký zápas? (proti NHL API)
 > `trhy`                nemíchají se v kurzech dva různé trhy? (overround < 1)
 > `produkce`            počítá produkce totéž co L1 a co backtest? je notebook
@@ -3730,7 +3732,7 @@ Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 > existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 >
-> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech sedm.
+> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech osm.
 >
 > ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 > Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -3752,7 +3754,7 @@ Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | název | hodnota |
 |---|---|
 | `PRESKOCENO` | `-1` |
-| `KONTROLY` | `[Kontrola('pokryti', 'pokrytí dat proti NHL API — nechybí zápas?', kontrola_pokryti, True), Kontrola('trhy'…` |
+| `KONTROLY` | `[Kontrola('konfigurace', 'každý klíč config.yaml, na který se kód ptá, existuje', kontrola_konfigurace, Fal…` |
 | `PODLE_JMENA` | `{k.jmeno: k for k in KONTROLY}` |
 
 #### class `ChybiPredpoklad(RuntimeError)`
@@ -3797,6 +3799,20 @@ Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > ⚠️ Stejně jako u databáze: chybí-li celý adresář, je to očekávaný stav
 > klonu. Poškozený soubor uvnitř existujícího adresáře je porucha.
+
+#### `kontrola_konfigurace() -> int`
+
+> Jde přečíst každý klíč `config.yaml`, na který se kód ptá?
+>
+> Projde ``scripts/`` a ``main.py`` přes `ast`, posbírá všechna volání
+> ``get_setting("…")`` s literálem a každé zkusí přečíst. Chybějící klíč
+> se jinak projeví až v kroku, který ho čte: 6. 10. 2026 tak `priprava`
+> spadla v `vysledky` na ``KeyError: results.nhl_api_delay_s``, protože
+> nová sekce vložená doprostřed jiné sebrala klíč pod sebe. Ověřovací
+> skripty to nechytily, protože `vysledky` nevolaly.
+>
+> ⚠️ Volání, jehož argument není literál, se ověřit nedá — vypíše se,
+> ale kontrolu neshodí.
 
 #### `kontrola_pokryti() -> int`
 
@@ -4499,4 +4515,4 @@ Rozsah: **34 modulů, 312 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-10-05.*
+*Vygenerováno `scripts/gen_api_docs.py` 2026-10-06.*
