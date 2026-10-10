@@ -175,6 +175,11 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Tenhle krok je pro dny, kdy se nesází, a pro případ, že featury
 > spadnou: snímek cen se zpětně stáhnout nedá, takže nesmí záviset na
 > tom, jestli prošla predikce.
+>
+> 🔴 **Selže, když NHL API na den (dávku) zápasy má a nestáhne se kurz
+> ani jednoho.** Do 10. 10. 2026 skončil ✅ i ve chvíli, kdy OddsPortal
+> nevypisoval nic, a tiché „nabízí 0 zápasů" vypadalo jako úspěch.
+> Chybí-li kurzy jen u části zápasů (např. už začaly), zůstává u varování.
 
 #### `krok_l1() -> None`
 

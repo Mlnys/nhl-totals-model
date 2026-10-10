@@ -141,6 +141,13 @@ def scrape(*, game_day, goal_lines=None, davka: str | None = None,
         upcoming = op.fetch_upcoming(d)
         _say(f"OddsPortal nabízí {len(upcoming)} nadcházejících zápasů", quiet)
         if upcoming.empty:
+            # 10. 10. 2026 ve 19:21 výpis ligy hlásil jen „Next Matches will
+            # appear here…", ač v 18:52 nabízel 21 zápasů. Bez výpisu to
+            # vypadalo jako úspěch — ani seznam chybějících se nevypsal.
+            _say(f"🔴 OddsPortal nevypisuje žádný zápas NHL, NHL API jich má "
+                 f"{len(sched)}{v_davce} — kurzy se nestáhly:", quiet)
+            for _, g in sched.iterrows():
+                _say(f"   {g['home_team']} – {g['away_team']}", quiet)
             return pd.DataFrame(columns=_EMPTY)
 
         games = op.pair_with_nhl_schedule(upcoming, sched)

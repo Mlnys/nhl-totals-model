@@ -124,6 +124,11 @@ def krok_kurzy(davka: str | None = None) -> None:
     Tenhle krok je pro dny, kdy se nesází, a pro případ, že featury
     spadnou: snímek cen se zpětně stáhnout nedá, takže nesmí záviset na
     tom, jestli prošla predikce.
+
+    🔴 **Selže, když NHL API na den (dávku) zápasy má a nestáhne se kurz
+    ani jednoho.** Do 10. 10. 2026 skončil ✅ i ve chvíli, kdy OddsPortal
+    nevypisoval nic, a tiché „nabízí 0 zápasů" vypadalo jako úspěch.
+    Chybí-li kurzy jen u části zápasů (např. už začaly), zůstává u varování.
     """
     from scripts.pipeline import upcoming_odds as uo
     day = uo.next_game_day()
@@ -131,7 +136,11 @@ def krok_kurzy(davka: str | None = None) -> None:
         print("⚠️  V nejbližších 10 dnech nemá NHL API žádný zápas základní "
               "části — mimo sezónu je to správná odpověď.")
         return
-    uo.fetch(game_day=day, davka=davka)
+    best = uo.fetch(game_day=day, davka=davka)
+    if best.empty and not uo.schedule(day, davka).empty:
+        v_davce = f", dávka {davka}" if davka else ""
+        raise RuntimeError(f"na {day}{v_davce} se nestáhl kurz ani jednoho "
+                           f"zápasu — důvod je ve výpisu výš; zkusit znovu později")
 
 
 def krok_l1() -> None:
