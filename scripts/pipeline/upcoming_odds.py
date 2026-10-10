@@ -47,7 +47,9 @@ klikání na jednotlivé linie běží nad **týmž** načtením. Rozbalení ted
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -56,11 +58,15 @@ from scripts.pipeline import game_input
 from scripts.utils import betting as bt
 from scripts.utils import nhl_api as na
 from scripts.utils import oddsportal as op
-from scripts.utils.config import get_conn_string, get_engine, get_setting
+from scripts.utils.config import (PROJECT_ROOT, get_conn_string, get_engine,
+                                  get_setting)
 from scripts.utils.db_upsert import upsert_dataframe_to_postgres
 
 TABLE = "odds_upcoming"
 SCHEMA = "l0"
+
+#: Přesná kopie posledního stažení — viz :func:`uloz_snimek`.
+SNIMEK_PATH = PROJECT_ROOT / "data" / "odds_upcoming_snimek.json"
 
 #: Klíč zápasu v produkci. NHL ID neexistuje — zápas se ještě neodehrál.
 GAME_KEY = ["home_team", "away_team"]
@@ -318,8 +324,81 @@ def load(game_day, *, before=None, engine=None) -> pd.DataFrame:
     return df.rename(columns={"over_odds": "over", "under_odds": "under"})
 
 
+def uloz_snimek(books: pd.DataFrame, *, game_day, davka: str | None = None,
+                stazeno=None, path: Path | None = None) -> None:
+    """Uloží přesnou kopii právě stažených kurzů, aby je `sazky` nestahoval znovu.
+
+    Proč soubor, a ne `l0.odds_upcoming`: tabulka zapisuje jen změnu, takže
+    z ní nejde poznat, kdy byl kurz naposledy **ověřený** (kurz, který se
+    nepohnul, nese čas svého prvního zápisu), a kurz, který ze stránky
+    zmizel, v ní zůstává jako poslední známý. Snímek je přesně to, co viselo
+    na stránce v okamžiku stažení. Databáze zůstává záznamem, snímek je jen
+    krátkodobá mezipaměť — a ukládá se jen spolu se zápisem do databáze.
+
+    Zápis jde přes dočasný soubor a přejmenování, aby přerušený běh nenechal
+    poloviční JSON.
+    """
+    path = Path(path or SNIMEK_PATH)
+    stazeno = pd.Timestamp(stazeno or pd.Timestamp.now()).floor("s")
+    radky = books[_EMPTY].astype({"game_date": str})
+    data = {"stazeno": stazeno.isoformat(),
+            "game_day": str(pd.Timestamp(game_day).date()),
+            "davka": davka,
+            "radky": json.loads(radky.to_json(orient="records"))}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def cerstvy_snimek(game_day, nhl_game_ids, *, max_min: float | None = None,
+                   now=None, path: Path | None = None,
+                   quiet: bool = False) -> pd.DataFrame | None:
+    """Kurzy z posledního stažení, jsou-li ještě použitelné; jinak ``None``.
+
+    Použitelné znamená: týž hrací den, **všechny** požadované zápasy a stáří
+    nejvýš ``oddsportal.snimek_platnost_min`` minut. Cokoli jiného vrátí
+    ``None`` a volající stahuje znovu — tedy totéž chování jako do
+    10. 10. 2026. Vypíše se vždy, odkud kurzy jsou, aby se dalo dohledat,
+    za jakou cenu se rozhodovalo.
+
+    :param nhl_game_ids: zápasy, na které se kurzy potřebují (zápasy vstupu)
+    :returns: kurzy po sázkovkách ve tvaru :func:`scrape`
+    """
+    max_min = get_setting("oddsportal.snimek_platnost_min") if max_min is None else max_min
+    path = Path(path or SNIMEK_PATH)
+    if not max_min or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        stazeno = pd.Timestamp(data["stazeno"])
+        books = pd.DataFrame(data["radky"], columns=_EMPTY)
+    except Exception as exc:  # noqa: BLE001
+        _say(f"⚠️  snímek kurzů nejde přečíst ({exc}) → stahuji znovu", quiet)
+        return None
+
+    stari = (pd.Timestamp(now or pd.Timestamp.now()) - stazeno).total_seconds() / 60
+    potreba = {int(g) for g in nhl_game_ids}
+    chybi = potreba - set(books["nhl_game_id"].dropna().astype("int64"))
+    if data.get("game_day") != str(pd.Timestamp(game_day).date()):
+        duvod = f"je z hracího dne {data.get('game_day')}"
+    elif chybi:
+        duvod = f"nemá {len(chybi)} z {len(potreba)} zápasů vstupu"
+    elif not 0 <= stari <= max_min:
+        duvod = f"je {stari:.0f} min starý (limit {max_min} min)"
+    else:
+        books["game_date"] = pd.to_datetime(books["game_date"]).dt.date
+        _say(f"kurzy ze snímku posledního stažení ({stazeno:%H:%M}, před "
+             f"{stari:.0f} min, limit {max_min} min) — OddsPortal se znovu "
+             f"nenačítá", quiet)
+        return books
+    _say(f"snímek posledního stažení ({stazeno:%H:%M}) {duvod} → stahuji "
+         f"z OddsPortalu", quiet)
+    return None
+
+
 def fetch(*, game_day, goal_lines=None, davka: str | None = None,
-          use_db: bool = False, store_db: bool = True,
+          use_db: bool = False, store_db: bool = True, snimek_pro=None,
           quiet: bool = False) -> pd.DataFrame:
     """Kurzy pro denní běh: stáhnout (nebo načíst), zkontrolovat, agregovat.
 
@@ -327,15 +406,24 @@ def fetch(*, game_day, goal_lines=None, davka: str | None = None,
     (zápas, linii) i se jménem sázkovky, tedy tvar, ve kterém se dá sázet.
     ``davka`` omezí stahování na zápasy jedné dávky; z databáze se čte celý
     den a na dávku ho zúží až spojení se vstupem v `DayRun.evaluate`.
+
+    ``snimek_pro`` (NHL ID zápasů) dovolí místo stažení vzít snímek
+    posledního stažení (:func:`cerstvy_snimek`), pokud ty zápasy pokrývá
+    a není starší než limit z configu. Každé stažení uložené do databáze
+    snímek přepíše (:func:`uloz_snimek`).
     """
+    books = None
     if use_db:
         books = load(game_day)
         _say(f"kurzy z databáze (nejnovější snímek): {len(books)} řádků", quiet)
-    else:
+    elif snimek_pro is not None:
+        books = cerstvy_snimek(game_day, snimek_pro, quiet=quiet)
+    if books is None:
         books = scrape(game_day=game_day, goal_lines=goal_lines, davka=davka,
                        quiet=quiet)
         if store_db and not books.empty:
             store(books, quiet=quiet)
+            uloz_snimek(books, game_day=game_day, davka=davka)
 
     guard(books, quiet=quiet)
     best = to_best(books)

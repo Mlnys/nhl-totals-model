@@ -216,6 +216,14 @@ zápasech, nula výjimek):
 převádí datetime sloupce na `date`, takže timestamp by se usekl a celá
 append-only konstrukce by se tiše zhroutila na „jeden snímek na den".
 
+⚠️ **Z tabulky nejde poznat, kdy byl kurz naposledy ověřený.** Nepohnutý
+kurz nese čas svého prvního zápisu a kurz, který ze stránky zmizel, v ní
+zůstává jako poslední známý. Proto `sazky` hned po kroku `kurzy` nečte
+tabulku, ale **snímek posledního stažení** (`data/odds_upcoming_snimek.json`,
+`uloz_snimek()` / `cerstvy_snimek()`): přesně to, co viselo na stránce,
+použitelné jen pro týž hrací den, všechny zápasy vstupu a do
+`oddsportal.snimek_platnost_min` minut. Jinak se stahuje znovu.
+
 ---
 
 ## 5. L1 — featury nad historií
@@ -307,7 +315,7 @@ flowchart TB
         A2["load_input()<br/>input.json + assert_day_in_season()"]
     end
     subgraph K["2 · kurzy — hned po vstupu"]
-        D1["odds()<br/>upcoming_odds.fetch()"]
+        D1["odds()<br/>upcoming_odds.fetch()<br/>snímek kroku kurzy, je-li čerstvý"]
     end
     subgraph H["3 · historie"]
         A3["load_l0()<br/>history.team_game_rows()<br/>průnik zdrojů"]

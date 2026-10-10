@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -171,7 +171,10 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > takže opakované spuštění téhož dne nic nepřepíše.
 >
 > ⚠️ **Do denních fází nepatří** a pouští se ručně:
-> ``python main.py --only kurzy``. Fáze `sazky` si kurzy stahuje sama.
+> ``python main.py --only kurzy``. Fáze `sazky` si kurzy stahuje sama —
+> jen když tenhle krok neproběhl v posledních
+> ``oddsportal.snimek_platnost_min`` minutách; jinak vezme jeho snímek
+> (`uo.cerstvy_snimek`).
 > Tenhle krok je pro dny, kdy se nesází, a pro případ, že featury
 > spadnou: snímek cen se zpětně stáhnout nedá, takže nesmí záviset na
 > tom, jestli prošla predikce.
@@ -1015,6 +1018,12 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > za featurami: snímek cen se zpětně stáhnout nedá, takže nesmí
 > záviset na tom, jestli projde historie nebo predikce. Potřebuje jen
 > ``game_day`` ze vstupu.
+>
+> Proběhl-li krok `kurzy` nedávno (do ``oddsportal.snimek_platnost_min``
+> minut) a pokrývá všechny zápasy vstupu, vezme se jeho snímek
+> (`uo.cerstvy_snimek`) a OddsPortal se znovu nenačítá. Do 10. 10. 2026
+> se stahovalo vždy — pět minut po kroku `kurzy` tedy 11 stránek
+> znovu, s 264 z 264 kurzů beze změny.
 
 ##### `DayRun.evaluate(self) -> pd.DataFrame`
 
@@ -1455,6 +1464,7 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 |---|---|
 | `TABLE` | `'odds_upcoming'` |
 | `SCHEMA` | `'l0'` |
+| `SNIMEK_PATH` | `PROJECT_ROOT / 'data' / 'odds_upcoming_snimek.json'` |
 | `GAME_KEY` | `['home_team', 'away_team']` |
 | `_BEST_COLUMNS` | `GAME_KEY + ['goal_line', 'over', 'under', 'over_book', 'under_book', 'n_books']` |
 | `_EMPTY` | `['event_id', 'nhl_game_id', 'goal_line', 'bookmaker', 'over', 'under', *GAME_KEY, 'game_date']` |
@@ -1548,7 +1558,34 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > protože tabulka je append-only. ``before`` ten výběr omezí na okamžik
 > v minulosti — tím se dá zrekonstruovat, co bylo vidět v době rozhodování.
 
-#### `fetch(*, game_day, goal_lines = None, davka: str | None = None, use_db: bool = False, store_db: bool = True, quiet: bool = False) -> pd.DataFrame`
+#### `uloz_snimek(books: pd.DataFrame, *, game_day, davka: str | None = None, stazeno = None, path: Path | None = None) -> None`
+
+> Uloží přesnou kopii právě stažených kurzů, aby je `sazky` nestahoval znovu.
+>
+> Proč soubor, a ne `l0.odds_upcoming`: tabulka zapisuje jen změnu, takže
+> z ní nejde poznat, kdy byl kurz naposledy **ověřený** (kurz, který se
+> nepohnul, nese čas svého prvního zápisu), a kurz, který ze stránky
+> zmizel, v ní zůstává jako poslední známý. Snímek je přesně to, co viselo
+> na stránce v okamžiku stažení. Databáze zůstává záznamem, snímek je jen
+> krátkodobá mezipaměť — a ukládá se jen spolu se zápisem do databáze.
+>
+> Zápis jde přes dočasný soubor a přejmenování, aby přerušený běh nenechal
+> poloviční JSON.
+
+#### `cerstvy_snimek(game_day, nhl_game_ids, *, max_min: float | None = None, now = None, path: Path | None = None, quiet: bool = False) -> pd.DataFrame | None`
+
+> Kurzy z posledního stažení, jsou-li ještě použitelné; jinak ``None``.
+>
+> Použitelné znamená: týž hrací den, **všechny** požadované zápasy a stáří
+> nejvýš ``oddsportal.snimek_platnost_min`` minut. Cokoli jiného vrátí
+> ``None`` a volající stahuje znovu — tedy totéž chování jako do
+> 10. 10. 2026. Vypíše se vždy, odkud kurzy jsou, aby se dalo dohledat,
+> za jakou cenu se rozhodovalo.
+>
+> :param nhl_game_ids: zápasy, na které se kurzy potřebují (zápasy vstupu)
+> :returns: kurzy po sázkovkách ve tvaru :func:`scrape`
+
+#### `fetch(*, game_day, goal_lines = None, davka: str | None = None, use_db: bool = False, store_db: bool = True, snimek_pro = None, quiet: bool = False) -> pd.DataFrame`
 
 > Kurzy pro denní běh: stáhnout (nebo načíst), zkontrolovat, agregovat.
 >
@@ -1556,6 +1593,11 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > (zápas, linii) i se jménem sázkovky, tedy tvar, ve kterém se dá sázet.
 > ``davka`` omezí stahování na zápasy jedné dávky; z databáze se čte celý
 > den a na dávku ho zúží až spojení se vstupem v `DayRun.evaluate`.
+>
+> ``snimek_pro`` (NHL ID zápasů) dovolí místo stažení vzít snímek
+> posledního stažení (:func:`cerstvy_snimek`), pokud ty zápasy pokrývá
+> a není starší než limit z configu. Každé stažení uložené do databáze
+> snímek přepíše (:func:`uloz_snimek`).
 
 
 ---

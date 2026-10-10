@@ -158,3 +158,12 @@ oddsportal:
   # Tři, ne jeden: ojedinělý zápas se může nenačíst i z jiného důvodu
   # (pomalá odpověď, překrytý prvek) a kvůli tomu se nemá zahodit celý den.
   max_consecutive_misses: 3
+
+  # Jak starý (v minutách) smí být snímek posledního stažení kurzů
+  # (`data/odds_upcoming_snimek.json`), aby ho `sazky` vzal místo nového
+  # stažení. 0 = stahovat vždy znovu. Hodina rozhodnuta 10. 10. 2026.
+  #
+  # 10. 10. 2026 stáhl `sazky` pět minut po `--only kurzy` znovu 11 stránek
+  # a 264 z 264 kurzů bylo beze změny. Delší okno ale znamená sázku za starší
+  # cenu: týž den se mezi 14:33 a 18:52 pohnulo 59 ze 72 kurzů.
+  snimek_platnost_min: 60

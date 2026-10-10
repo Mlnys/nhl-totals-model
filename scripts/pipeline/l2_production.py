@@ -623,10 +623,18 @@ class DayRun:
         za featurami: snímek cen se zpětně stáhnout nedá, takže nesmí
         záviset na tom, jestli projde historie nebo predikce. Potřebuje jen
         ``game_day`` ze vstupu.
+
+        Proběhl-li krok `kurzy` nedávno (do ``oddsportal.snimek_platnost_min``
+        minut) a pokrývá všechny zápasy vstupu, vezme se jeho snímek
+        (`uo.cerstvy_snimek`) a OddsPortal se znovu nenačítá. Do 10. 10. 2026
+        se stahovalo vždy — pět minut po kroku `kurzy` tedy 11 stránek
+        znovu, s 264 z 264 kurzů beze změny.
         """
         if self.book_odds is None:
             from scripts.pipeline import upcoming_odds as uo
+            ids = [g.get("nhl_game_id") for g in self.game_json["games"]]
             self.book_odds = uo.fetch(game_day=self.game_day, davka=self.davka,
+                                      snimek_pro=ids if all(ids) else None,
                                       quiet=self.quiet)
         self.say(f"kurzy: {len(self.book_odds)} řádků (zápas × linie)")
         return self.book_odds

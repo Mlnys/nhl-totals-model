@@ -120,7 +120,10 @@ def krok_kurzy(davka: str | None = None) -> None:
     takže opakované spuštění téhož dne nic nepřepíše.
 
     ⚠️ **Do denních fází nepatří** a pouští se ručně:
-    ``python main.py --only kurzy``. Fáze `sazky` si kurzy stahuje sama.
+    ``python main.py --only kurzy``. Fáze `sazky` si kurzy stahuje sama —
+    jen když tenhle krok neproběhl v posledních
+    ``oddsportal.snimek_platnost_min`` minutách; jinak vezme jeho snímek
+    (`uo.cerstvy_snimek`).
     Tenhle krok je pro dny, kdy se nesází, a pro případ, že featury
     spadnou: snímek cen se zpětně stáhnout nedá, takže nesmí záviset na
     tom, jestli prošla predikce.
