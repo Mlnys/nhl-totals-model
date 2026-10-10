@@ -355,11 +355,23 @@ def uplnost_pred_dnem(engine, season: str, den, *,
 
 
 def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
-    """Má nejbližší hrací den stažené kurzy? (jen informativně)
+    """Které zápasy nejbližšího hracího dne nemají stažené kurzy?
 
-    Proto ``blokuje=False``: v přípravě ještě kurzy stažené být nemusí,
-    stahuje je až `sazky`.
+    Rozpis dne z NHL API se s `l0.odds_upcoming` páruje přes
+    ``nhl_game_id``, které tam zapisuje `uo.scrape()` z téhož párování.
+    Je tedy vidět, **který** zápas kurzy nemá, i s dávkou a začátkem
+    v našem čase. Zápas, který už začal, se dohnat nedá — kurzy na něj
+    OddsPortal po výkopu nevypisuje.
+
+    ⏳ ``blokuje=False``: kurzy se stahují zvlášť (`--only kurzy`, o víkendu
+    po dávkách), takže po časné dávce noční zápasy kurzy mít ještě nemají.
+    Je to informace, ne díra v datech, ze kterých se sází.
+
+    ⚠️ Do 10. 10. 2026 vrstva svítila ✅ **vždy**: počítaly se jen zápasy
+    s kurzy a seznam chybějících zůstával prázdný, takže by kontrola mlčela
+    i při nule stažených kurzů z celého dne.
     """
+    from scripts.pipeline import game_input
     from scripts.pipeline import upcoming_odds as uo
 
     den = uo.next_game_day()
@@ -369,6 +381,8 @@ def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
                      blokuje=False)
 
     sched = uo.schedule(den)
+    jak_dohnat = ("`python main.py --only kurzy` (o víkendu po dávkách: "
+                  "`--davka casne` / `--davka nocni`)")
     try:
         ulozene = uo.load(den, engine=engine)
     except Exception as exc:  # noqa: BLE001
@@ -377,14 +391,29 @@ def zkontroluj_kurzy_budouci(engine, season: str) -> Nalez:
                      jak_dohnat="`python -m scripts.migrations.0003_odds_upcoming`",
                      blokuje=False)
 
-    mame = ulozene["event_id"].nunique() if not ulozene.empty else 0
+    mame = (set(ulozene["nhl_game_id"].dropna().astype("int64"))
+            if not ulozene.empty else set())
+    chybejici = sched[~sched["nhl_game_id"].isin(mame)]
+
     poznamka = f"nejbližší hrací den {den}"
     if not ulozene.empty:
         poznamka += (f", poslední snímek "
                      f"{pd.to_datetime(ulozene['captured_at']).max()}")
-    return Nalez("l0.odds_upcoming", len(sched), mame, poznamka=poznamka,
-                 jak_dohnat="stáhne se sám v `python main.py sazky`",
-                 blokuje=False)
+    if not chybejici.empty:
+        casne = game_input.casne_zapasy(chybejici).to_numpy()
+        start = pd.to_datetime(chybejici["start_utc"], utc=True)
+        zacalo = (start <= pd.Timestamp.now(tz="UTC")).to_numpy()
+        mistni = start.dt.tz_convert(game_input.ZONA).dt.strftime("%H:%M").to_numpy()
+        poznamka += f"\n      bez kurzů {len(chybejici)} z {len(sched)}:"
+        for i, r in enumerate(chybejici.itertuples()):
+            davka = "časná" if casne[i] else "noční"
+            konec = " — už začal, dohnat nejde" if zacalo[i] else ""
+            poznamka += (f"\n        {mistni[i]}  {r.home_team} – {r.away_team}"
+                         f"  ({davka}){konec}")
+
+    return Nalez("l0.odds_upcoming", len(sched), len(mame & set(sched["nhl_game_id"])),
+                 [(int(g), den, False) for g in chybejici["nhl_game_id"]],
+                 poznamka=poznamka, jak_dohnat=jak_dohnat, blokuje=False)
 
 
 def zkontroluj_skore(paired: pd.DataFrame) -> Nalez:

@@ -4053,10 +4053,21 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 #### `zkontroluj_kurzy_budouci(engine, season: str) -> Nalez`
 
-> Má nejbližší hrací den stažené kurzy? (jen informativně)
+> Které zápasy nejbližšího hracího dne nemají stažené kurzy?
 >
-> Proto ``blokuje=False``: v přípravě ještě kurzy stažené být nemusí,
-> stahuje je až `sazky`.
+> Rozpis dne z NHL API se s `l0.odds_upcoming` páruje přes
+> ``nhl_game_id``, které tam zapisuje `uo.scrape()` z téhož párování.
+> Je tedy vidět, **který** zápas kurzy nemá, i s dávkou a začátkem
+> v našem čase. Zápas, který už začal, se dohnat nedá — kurzy na něj
+> OddsPortal po výkopu nevypisuje.
+>
+> ⏳ ``blokuje=False``: kurzy se stahují zvlášť (`--only kurzy`, o víkendu
+> po dávkách), takže po časné dávce noční zápasy kurzy mít ještě nemají.
+> Je to informace, ne díra v datech, ze kterých se sází.
+>
+> ⚠️ Do 10. 10. 2026 vrstva svítila ✅ **vždy**: počítaly se jen zápasy
+> s kurzy a seznam chybějících zůstával prázdný, takže by kontrola mlčela
+> i při nule stažených kurzů z celého dne.
 
 #### `zkontroluj_skore(paired: pd.DataFrame) -> Nalez`
 
@@ -4515,4 +4526,4 @@ Rozsah: **34 modulů, 313 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-10-06.*
+*Vygenerováno `scripts/gen_api_docs.py` 2026-10-10.*
