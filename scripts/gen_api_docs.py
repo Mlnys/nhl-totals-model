@@ -26,6 +26,7 @@ Co se do výstupu nedostane
 --------------------------
 * `__init__.py` bez obsahu a `setup.py`
 * `temp_outputs/` (zálohy, ne kód)
+* `provoz/` (lokální provozní manuál a pomocné skripty mimo git)
 * notebooky — ty jsou tenké volající, logika je v modulech
 """
 
@@ -33,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import datetime as dt
 import pathlib
 import re
 import sys
@@ -41,7 +41,11 @@ import sys
 KOREN = pathlib.Path(__file__).resolve().parent.parent
 CIL = KOREN / "docs" / "API.md"
 
-VYNECHAT = {".venv", "__pycache__", "temp_outputs", ".git", ".ipynb_checkpoints"}
+#: `provoz/` je lokální provozní manuál s pomocnými skripty, mimo git
+#: (`.git/info/exclude`). Ze stejného důvodu jako `PRIVATNI` níž: dokumentace
+#: by v klonu popisovala soubory, které v repozitáři nejsou.
+VYNECHAT = {".venv", "__pycache__", "temp_outputs", ".git", ".ipynb_checkpoints",
+            "provoz"}
 VYNECHAT_SOUBORY = {"setup.py"}
 
 #: Moduly privátní vrstvy — do `docs/API.md` se negenerují.
@@ -258,9 +262,11 @@ def vygeneruj() -> str:
         for p in podle_skupin[nadpis]:
             r += [modul_md(p), ""]
 
+    # Bez data vygenerování: výstup smí záviset jen na kódu. S datem `--check`
+    # zčervenal každý další den, i když se v kódu nic nezměnilo (13. 10. 2026),
+    # a každé přegenerování měnilo v diffu patičku.
     r += ["---", "",
-          f"*Vygenerováno `scripts/gen_api_docs.py` "
-          f"{dt.date.today().isoformat()}.*", ""]
+          "*Vygenerováno `scripts/gen_api_docs.py` z docstringů v kódu.*", ""]
     return "\n".join(r)
 
 

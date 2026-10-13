@@ -4431,6 +4431,7 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > --------------------------
 > * `__init__.py` bez obsahu a `setup.py`
 > * `temp_outputs/` (zálohy, ne kód)
+> * `provoz/` (lokální provozní manuál a pomocné skripty mimo git)
 > * notebooky — ty jsou tenké volající, logika je v modulech
 
 **Konstanty**
@@ -4439,7 +4440,7 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 |---|---|
 | `KOREN` | `pathlib.Path(__file__).resolve().parent.parent` |
 | `CIL` | `KOREN / 'docs' / 'API.md'` |
-| `VYNECHAT` | `{'.venv', '__pycache__', 'temp_outputs', '.git', '.ipynb_checkpoints'}` |
+| `VYNECHAT` | `{'.venv', '__pycache__', 'temp_outputs', '.git', '.ipynb_checkpoints', 'provoz'}` |
 | `VYNECHAT_SOUBORY` | `{'setup.py'}` |
 | `PRIVATNI` | `{'scripts/variant_a.py', 'scripts/evaluate_model.py', 'scripts/export_variant_a_bets.py', 'scripts/staking.…` |
 | `SKUPINY` | `[('main.py', 'Vstupní bod denního běhu'), ('scripts/pipeline/', 'Produkční pipeline (`scripts/pipeline/`)')…` |
@@ -4573,4 +4574,4 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ---
 
-*Vygenerováno `scripts/gen_api_docs.py` 2026-10-10.*
+*Vygenerováno `scripts/gen_api_docs.py` z docstringů v kódu.*
