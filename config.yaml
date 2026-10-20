@@ -7,7 +7,7 @@
 #
 # Čte se přes `scripts.utils.config.get_settings()`.
 #
-# Pokrývá scrape kurzů, výsledků a OddsPortal. ✅ Zbytek natvrdo zadaných
+# Pokrývá scrape kurzů, výsledků, OddsPortal a dávky hracího dne. ✅ Zbytek natvrdo zadaných
 # parametrů je od 17. 9. 2026 vyřešený jinak, ne přesunem sem:
 #   * sezóna     → `scripts/pipeline/season.py` (odvozuje se z data)
 #   * `gameDate` → `gl.games_to_track()` (inkrementální okno)
@@ -15,10 +15,12 @@
 # 🔴 Sezóna sem SCHVÁLNĚ nepatří: přes práh λ mění výsledek, takže by šlo
 # pustit produkci s jinou sezónou než backtest, aniž by to bylo poznat.
 #
-# Výběrová pravidla value bets (linie, min. edge, model_vs_line) tu SCHVÁLNĚ
-# nejsou. Zůstávají v `scripts/utils/betting.py`, protože trénink i produkce
-# je musí mít prokazatelně stejná; konfigurační soubor by umožnil pustit
-# backtest s jinými prahy než produkci, aniž by to bylo z kódu poznat.
+# Výběrové pravidlo (kvantil λ, linie, strana, min. edge) a staking tu SCHVÁLNĚ
+# nejsou. Hodnoty jsou ve `strategy.yaml` (mimo verzování, šablona
+# `strategy.example.yaml`) a čtou se jedinou funkcí `config.get_strategy()`,
+# mechanika je v `scripts/utils/betting.py` — trénink i produkce tak mají
+# pravidlo prokazatelně stejné a backtest nejde pustit s jinými prahy než
+# produkci, aniž by to bylo z kódu poznat.
 
 scrape:
   # Gólové linie, které se ukládají do databáze.
@@ -51,7 +53,7 @@ scrape:
   # Kolik pokusů na jeden zápas, než se prohlásí za nestažený.
   tries: 3
 
-# Stahování výsledků odehraných zápasů (L0_Scrapping_list_of_games).
+# Stahování výsledků odehraných zápasů (`l0.vysledky()`, krok `vysledky`).
 #
 # Zdroje jsou dva a každý dodává něco jiného:
 #   * NHL API   — které zápasy patří do základní části (gameType == 2), datum
@@ -99,7 +101,7 @@ davka:
   # je v rozpisu 2026/27 obvykle několik hodin mezera.
   hranice: "23:00"
 
-# Stahování MoneyPuck CSV (L0_moneypuck_data).
+# Stahování MoneyPuck CSV (`l0.moneypuck()`, krok `moneypuck`).
 #
 # Soubor má ~126 MB a dosud se stahoval ručně z prohlížeče — nikdo tedy nevěděl,
 # jak je starý (4. 9. 2026 byl na disku výtisk z 18. 4., zdroj z 15. 6.).
@@ -113,7 +115,8 @@ davka:
 # „ptej se nejvýš jednou denně" by musel prahovat čas poslední kontroly, ale
 # jediné, co je na disku k dispozici, je čas dat ze serveru — to je něco jiného.
 
-# Kurzy nadcházejících zápasů z OddsPortalu (baseline_L2_production_prediction).
+# Kurzy nadcházejících zápasů z OddsPortalu (`pipeline/upcoming_odds.py`
+# nad `utils/oddsportal.py`, krok `kurzy` a fáze `sazky`).
 #
 # ⚠️ Prověřeno živě 4. 9. 2026, protože se OddsPortal mezitím přepsal a starý
 # scraper přestal fungovat:
@@ -129,7 +132,7 @@ davka:
 # takže se historie a produkce v tomhle nerozcházejí.
 oddsportal:
   # Scope (podzáložka) = který trh se odebírá. TOHLE JE NEJDRAŽŠÍ ČÍSLO
-  # V CELÉM SOUBORU — viz „Trh je 60 minut" v CLAUDE.md.
+  # V CELÉM SOUBORU — viz invariant 1 („Trh je 60 minut") v docs/ARCHITECTURE.md.
   #
   # Naměřeno na NHL zápase Buffalo–Montreal: `;2` = "Full Time" (60 minut),
   # `;1` = "FT including OT". Z 11 společných linií mělo **9 odlišné kurzy**
@@ -143,8 +146,8 @@ oddsportal:
   # kurzy", ne jako chyba.
   wait_s: 45
 
-  # Prodleva mezi zápasy. Denní dávka je ≤ 16 zápasů (jeden hrací den),
-  # takže i s touhle pauzou je běh do minuty.
+  # Prodleva mezi zápasy. Hrací den má nanejvýš ~16 zápasů; běh kroku `kurzy`
+  # trvá jednotky minut a dominuje mu načítání stránek, ne tahle pauza.
   delay_s: 2.0
 
   # Po kolika zápasech ZA SEBOU bez vypsaných kurzů se běh vzdá (0 = nikdy).

@@ -48,15 +48,23 @@ cp .env.example .env              # přístup k databázi
 cp strategy.example.yaml strategy.yaml   # výběrové pravidlo (viz níž)
 
 python main.py vse --dry-run      # jen vypíše pořadí kroků
-python main.py priprava           # sběr dat a šablona vstupu
+python main.py --only kurzy       # kurzy nejbližšího hracího dne — první, nevratné
+python main.py priprava           # sběr dat, kontrola úplnosti, šablona vstupu
 #   ↑ tady se ručně doplní startující brankáři do input/input.json
-python main.py sazky              # kurzy + predikce + sázkový lístek
+python main.py sazky              # predikce + sázkový lístek
 ```
 
-Denní běh má **devět kroků ve dvou fázích**. Mezi nimi je nutný ruční zásah:
-startující brankáři nejsou před zápasem v žádném API a skládají se z konsenzu
-několika zdrojů. Chybějící brankář je **tvrdá chyba**, ne tichá výchozí
-hodnota — jinak by featura vyšla stejně u všech zápasů a nic by to neohlásilo.
+Denní běh je **krok `kurzy`, fáze `priprava` (osm kroků) a fáze `sazky`**.
+Kurzy jdou první a samostatně, protože jako jediná data se zpětně stáhnout
+nedají. Mezi přípravou a sázkami je nutný ruční zásah: startující brankáři
+nejsou před zápasem v žádném API a skládají se z konsenzu několika zdrojů.
+Chybějící brankář je **tvrdá chyba**, ne tichá výchozí hodnota — jinak by
+featura vyšla stejně u všech zápasů a nic by to neohlásilo.
+
+O víkendech, kdy část zápasů začíná odpoledne a zbytek v noci, se hrací den
+dělí na dvě dávky (`--davka casne | nocni`), aby se brankáři nočních zápasů
+nemuseli hádat půl dne dopředu. Podrobně v
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), kapitola 7.
 
 ## Kontroly
 

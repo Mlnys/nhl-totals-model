@@ -140,7 +140,10 @@ Bez něj se „máme nula zápasů" nedá odlišit od „nic se ještě nehrálo
 
 ⚠️ A obráceně: **kontrola, která svítí pořád, je kontrola, na kterou se přestane
 koukat.** Proto se čerstvá díra v datech nehlásí jako díra, monitoring
-neblokuje běh a zastaralá dokumentace nezakazuje sázet.
+neblokuje běh a zastaralá dokumentace nezakazuje sázet. Stalo se to i tak:
+kontrola dokumentace zčervenala každý den jen proto, že generovaný soubor
+nesl datum vygenerování — a opravit se to muselo dřív, než si na ni někdo
+zvykne nekoukat.
 
 ## 9. Propad není konečná ztráta
 
@@ -166,3 +169,29 @@ Z toho plyne:
 v plusu je slučitelná s tím, že pravidlo funguje, i s tím, že nefunguje vůbec.
 Kolik dat je potřeba na rozhodnutí, se dá spočítat **dopředu** — a mělo by se,
 než se začne.
+
+## 10. Ověřeno na historii neznamená ověřeno naživo
+
+Pipeline se před sezónou ověřovala proti dohraným sezónám. Tam byla všechna
+data hotová a všechny zdroje úplné — a právě proto se na nich nemohla
+projevit celá skupina vad, které přinesly první dny živé sezóny: hlavička
+data „dnes / zítra" bez roku, stránka zdroje náhodně v jiném jazyce, sezóna
+bez jediného odehraného zápasu, tým bez zápasu, zdroj, který včerejší zápas
+ještě nevydal, výsledková stránka, která v běžící sezóně ukazuje jen
+aktuální měsíc.
+
+Pomohlo, že pravidlo prvních několik týdnů sezóny ze své podstaty nesází:
+pipeline běžela naostro, ale bez peněz. Z toho období zůstala tři pravidla:
+
+* **každý krok, který nic nevyrobil, musí selhat nahlas.** Několik vad se
+  neprojevilo pádem, ale tichým „hotovo" — kontrola, která svítila zeleně
+  i při nule nalezených záznamů, a stahování, které skončilo úspěšně, když
+  zdroj nevypisoval vůbec nic;
+* **tolerance jen spolu s kontrolou.** Když se spojení zdrojů povolí, aby
+  zpožděný zdroj neshodil celý běh, musí za ním stát kontrola úplnosti, která
+  v den sázky zastaví všechno. Samotná tolerance udělá z hlasité chyby
+  tichou;
+* **oprava se ověřuje i na tom, co nemění.** Jedna oprava přidala do
+  konfigurace novou sekci doprostřed jiné a tím jí sebrala klíč; ověřovací
+  testy ten krok nespouštěly, takže to odhalil až další ostrý běh. Od té doby
+  kontrola přečte každý klíč konfigurace, na který se kód ptá.

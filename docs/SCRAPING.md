@@ -138,6 +138,20 @@ a půl hodiny za nulu dat — což se opravdu stalo.
 ⚠️ Práh je několik zápasů, ne jeden: ojedinělý zápas se může nenačíst i z jiné
 příčiny a kvůli tomu se nemá zahodit celý den.
 
+### Co se stáhlo před chvílí, nestahuje se znovu
+
+Krok kurzů uloží přesnou kopii posledního stažení. Fáze sázek ji použije,
+je-li z téhož hracího dne, pokrývá všechny zápasy a není starší než nastavený
+limit — jinak by se pár minut po prvním stažení načetly tytéž stránky znovu
+a přinesly tytéž kurzy.
+
+### Výpadek zdroje se nepolluje
+
+Když zdroj neodpovídá — výpadek celého webu, nebo výpis, který dočasně
+neukazuje nic —, krok skončí chybou a zkusí se **znovu jednou, později**, ne
+smyčkou dotazů po minutě. Opakované dotazy na server, který má potíže,
+nic neurychlí.
+
 ### Zpětné stahování se dělí od denního běhu
 
 Historické kurzy jsou vstup pro backtesty, ne pro sázení — nemusí se tedy
