@@ -46,6 +46,9 @@ pip install -e .                  # ať `import scripts.…` funguje i v noteboo
 
 cp .env.example .env              # přístup k databázi
 cp strategy.example.yaml strategy.yaml   # výběrové pravidlo (viz níž)
+createdb nhl_betting_project      # prázdná databáze a schéma (viz níž)
+psql -v ON_ERROR_STOP=1 --single-transaction -d nhl_betting_project \
+     -f scripts/migrations/schema.sql
 
 python main.py vse --dry-run      # jen vypíše pořadí kroků
 python main.py --only kurzy       # kurzy nejbližšího hracího dne — první, nevratné
@@ -100,17 +103,25 @@ S vlastní databází spočítá klon predikce λ, ale **nesestaví sázku**: za
 se na kroku výběru s hláškou, že chybí `strategy.yaml`. Je to záměr, ne
 nedodělek.
 
-### ⚠️ Databázové schéma repozitář nestaví
+### Databázové schéma
 
-Migrace ve [`scripts/migrations/`](scripts/migrations) vytvoří jen tři
-tabulky (`l0.bet_course_bookmaker`, `l0.odds_upcoming`, `l2.valuation_bets`);
-zbylých šest vzniklo dřív, v prototypech, a DDL k nim v repozitáři **není**.
-`upsert_dataframe_to_postgres()` tabulky sám nezakládá — dělá `INSERT`, ne
-`CREATE`.
+Prázdnou databázi postaví
+[`scripts/migrations/schema.sql`](scripts/migrations/schema.sql) — DDL všech
+devíti tabulek ve schématech `l0`, `l1` a `l2` v dnešním stavu:
 
-Kdo tedy namíří klon na prázdný Postgres, dostane
-`relation "l0.game_list" does not exist`. Je to známá mezera, ne záhada;
-schéma se dá vytáhnout z běžící instance (`pg_dump --schema-only`).
+```bash
+createdb nhl_betting_project
+psql -v ON_ERROR_STOP=1 --single-transaction -d nhl_betting_project \
+     -f scripts/migrations/schema.sql
+```
+
+Soubor se **nepíše ručně** — generuje ho z běžící databáze
+[`scripts/gen_schema.py`](scripts/gen_schema.py) (`pg_dump --schema-only`)
+a kontrola `schema` v `check_all.py` hlídá, že se s databází nerozešel.
+Migrace `0001`–`0004` jsou historie pro databázi, která vznikla před nimi
+(šest tabulek se zakládalo v prototypech); na databázi postavené ze
+`schema.sql` se nespouštějí. `upsert_dataframe_to_postgres()` tabulky sám
+nezakládá — dělá `INSERT`, ne `CREATE`.
 
 Tvar pravidla je popsaný v [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 a šablona konfigurace v [`strategy.example.yaml`](strategy.example.yaml) —

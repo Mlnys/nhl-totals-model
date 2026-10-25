@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -58,6 +58,7 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 - [`scripts/check_no_leak.py`](#scriptschecknoleakpy)
 - [`scripts/check_production_v1.py`](#scriptscheckproductionv1py)
 - [`scripts/gen_api_docs.py`](#scriptsgenapidocspy)
+- [`scripts/gen_schema.py`](#scriptsgenschemapy)
 - [`scripts/scrape_bookmaker_odds.py`](#scriptsscrapebookmakeroddspy)
 
 ---
@@ -3764,7 +3765,9 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > `pravidlo`            dá pravidlo pořád zapsané číslo a shodne se
 >                       `betting.py` se zmrazenou definicí řádek po řádku?
 > `dokumentace`         odpovídá `docs/API.md` docstringům v kódu?
-> `leak`                neuniklo do verzování něco, co v něm být nemá?
+> `schema`              odpovídá `scripts/migrations/schema.sql` schématu
+>                       databáze? (jinak by klon stavěl jinou databázi)
+> `leak`              neuniklo do verzování něco, co v něm být nemá?
 > `stara-cesta`         nerozbila se přidáním nového pravidla původní cesta?
 > ====================  ====================================================
 >
@@ -3779,7 +3782,7 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 > existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 >
-> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech osm.
+> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech devět.
 >
 > ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 > Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -3890,6 +3893,17 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > změnou signatury a **nikdo by si toho nevšiml** — u dokumentace je to
 > zákeřnější než u kódu: rozpor nic nespustí, jen se podle něj někdo
 > zařídí.
+
+#### `kontrola_schema() -> int`
+
+> Odpovídá `scripts/migrations/schema.sql` schématu běžící databáze?
+>
+> Soubor je druhá kopie schématu vedle databáze (`scripts/gen_schema.py`).
+> Bez téhle kontroly by se rozešel první novou migrací a klon by pak
+> stavěl databázi, se kterou kód nepracuje — a nic by to neohlásilo.
+>
+> :raises ChybiPredpoklad: když v projektu není `.env` nebo na ``PATH``
+>     není ``pg_dump``
 
 #### `kontrola_produkce() -> int`
 
@@ -4500,6 +4514,104 @@ Rozsah: **34 modulů, 315 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > :returns: 0 = zapsáno / aktuální; 1 = (jen s ``--check``) soubor je
 >     zastaralý nebo chybí
+
+
+### `scripts/gen_schema.py`
+
+> Vygeneruje `scripts/migrations/schema.sql` z běžící databáze — DDL všech tabulek.
+>
+> ::
+>
+>     python scripts/gen_schema.py            # přepíše scripts/migrations/schema.sql
+>     python scripts/gen_schema.py --check    # exit 1, když se soubor a databáze rozešly
+>     python scripts/gen_schema.py --stdout   # jen vypsat
+>
+> Proč soubor existuje
+> --------------------
+> Šest z devíti tabulek vzniklo v prototypech a migrace `0001`–`0004` je
+> nezaložily, jen upravovaly. Klon namířený na prázdný Postgres proto končil
+> na ``relation "l0.game_list" does not exist``. Tenhle soubor je **dnešní
+> stav** schémat `l0`, `l1` a `l2` a postaví je od nuly::
+>
+>     createdb nhl_betting_project
+>     psql -v ON_ERROR_STOP=1 --single-transaction -d nhl_betting_project \
+>          -f scripts/migrations/schema.sql
+>
+> Migrace zůstávají jako historie pro databázi, která vznikla před nimi. Na
+> databázi postavenou z tohohle souboru se **nespouštějí** — co dělají, už
+> v něm je.
+>
+> 🔴 **Soubor se NEPÍŠE ručně.** Je to druhá kopie schématu vedle databáze
+> a dvě kopie se rozejdou (`docs/METHOD.md`, bod 7). Zdrojem pravdy je
+> databáze a tenhle skript ji jen opíše přes ``pg_dump --schema-only``.
+> Aktuálnost hlídá `scripts/check_all.py` (kontrola `schema`), která volá
+> skript s ``--check``. Po nové migraci tedy: migrace →
+> ``python scripts/gen_schema.py`` → commit obojího.
+>
+> Co se do souboru nedostane
+> --------------------------
+> * `l0.bet_course` — nahrazená tabulkou `l0.bet_course_bookmaker`, nic z ní
+>   nečte; v databázi leží jen jako záloha
+> * vlastník a práva (``--no-owner --no-privileges``) — patří instalaci,
+>   ne schématu
+> * data
+> * řádky, které se mění dump od dumpu i beze změny schématu: komentáře
+>   pg_dump (hlavička s verzí), náhodný klíč ``\restrict`` a nastavení
+>   relace ``SET``. Bez toho by kontrola zčervenala po povýšení pg_dump nebo
+>   při každém dumpu, ne po změně schématu.
+>
+> ⚠️ Potřebuje ``pg_dump`` na ``PATH`` v hlavní verzi aspoň takové jako server.
+> Přihlašovací údaje bere z `.env` přes `config.get_conn_string()` — heslo
+> předává proměnnou prostředí, ne na příkazové řádce, kde by bylo vidět ve
+> výpisu procesů. Proměnná ``DATABASE_URL`` v prostředí má přednost před
+> `.env`, takže jde skript dočasně namířit na jinou databázi.
+
+**Konstanty**
+
+| název | hodnota |
+|---|---|
+| `KOREN` | `pathlib.Path(__file__).resolve().parent.parent` |
+| `CIL` | `KOREN / 'scripts' / 'migrations' / 'schema.sql'` |
+| `SCHEMATA` | `('l0', 'l1', 'l2')` |
+| `VYNECHAT_TABULKY` | `('l0.bet_course',)` |
+| `HLAVICKA` | `'-- Database schema of the project: all tables in l0, l1 and l2 as they are now.\n--\n-- GENERATED by scrip…` |
+| `_SUM` | `re.compile('^(--\|SET \|SELECT pg_catalog\\.set_config\\(\|\\\\(un)?restrict )')` |
+
+#### class `ChybiPgDump(RuntimeError)`
+
+> ``pg_dump`` není na ``PATH`` — schéma se nedá z databáze vytáhnout.
+
+#### `_pripojeni() -> tuple[str, dict[str, str]]` *(soukromá)*
+
+> Adresa databáze pro libpq a prostředí s heslem.
+>
+> :returns: ``(uri bez hesla, os.environ doplněné o PGPASSWORD)``
+
+#### `dump() -> str`
+
+> Surový ``pg_dump --schema-only`` schémat projektu.
+>
+> :raises ChybiPgDump: když ``pg_dump`` není na ``PATH``
+> :raises RuntimeError: když pg_dump skončí chybou (nedostupná databáze,
+>     starší pg_dump než server …)
+
+#### `normalizuj(surovy: str) -> str`
+
+> Z dumpu nechá jen příkazy, které schéma staví, a předřadí hlavičku.
+>
+> Vyhodí řádky podle `_SUM` a slije prázdné řádky po jednom. Na nic
+> jiného nesahá — pořadí objektů i sloupců je pg_dumpu.
+
+#### `vygeneruj() -> str`
+
+> Obsah `scripts/migrations/schema.sql` podle běžící databáze.
+
+#### `main(argv: list[str] | None = None) -> int`
+
+> CLI — viz docstring modulu.
+>
+> :returns: 0 = zapsáno / aktuální; 1 = (jen s ``--check``) soubor se
+>     rozešel s databází nebo chybí; 2 = ``pg_dump`` chybí
 
 
 ### `scripts/scrape_bookmaker_odds.py`

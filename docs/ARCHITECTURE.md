@@ -183,6 +183,10 @@ na jednom místě:
 | `l2.valuation_bets` | `(game_date, home_team, away_team, goal_line, bet_side, source)` | jen doporučené sázky + výsledek | `DayRun.to_db()`, `settlement` |
 | ~~`l0.bet_course`~~ | `bet_course_id` | — | 🔴 **nahrazená**, nic z ní nečte |
 
+DDL všech tabulek kromě nahrazené `l0.bet_course` je
+v `scripts/migrations/schema.sql` — generuje ho z běžící databáze
+`scripts/gen_schema.py` a postaví z něj prázdnou instalaci.
+
 ⚠️ **Chybějící hodnota se do databáze ukládá jako `NaN`, ne `NULL`** (tak to
 dělá `upsert_dataframe_to_postgres()`). Pandas ji čte správně; v SQL ji
 `is null` nenajde a `avg()` nad sloupcem vrátí `NaN` — filtrovat `<> 'NaN'`.
@@ -517,6 +521,7 @@ flowchart LR
         K2["trhy<br/>nemíchají se dva trhy?"]
         K3["produkce<br/>= L1 a = backtest?"]
         K4["dokumentace<br/>API.md = kód?"]
+        K8["schema<br/>schema.sql = databáze?"]
         K7["leak<br/>nic privátního ve verzování?"]
         K5["pravidlo<br/>zapsané číslo sedí?"]
         K6["stara-cesta<br/>nerozbila se?"]
@@ -526,6 +531,7 @@ flowchart LR
     K2 -->|"proti"| S2["overround nejlepšího<br/>kurzu pod 1"]
     K3 -->|"proti"| S3["l1.games_features<br/>+ ast: notebooky tenké"]
     K4 -->|"proti"| S4["docstringy v kódu"]
+    K8 -->|"proti"| S8["pg_dump --schema-only<br/>běžící databáze"]
     K7 -->|"proti"| S7["index gitu<br/>(co by se commitlo)"]
     K5 -->|"proti"| S5["zmrazená definice<br/>(privátní vrstva)"]
     K6 -->|"proti"| S6["zapsaná čísla<br/>v REGRESE"]
@@ -543,6 +549,7 @@ to správně", monitoring na „jak si vedeme" — prohraná série není vada.
 | `python scripts/check_coverage.py --strict` | pro sezónu nechybí žádný zápas |
 | `python scripts/check_production_v1.py` | produkce = L1, práh = backtest, notebooky tenké |
 | `python scripts/gen_api_docs.py --check` | `docs/API.md` odpovídá kódu |
+| `python scripts/gen_schema.py --check` | `scripts/migrations/schema.sql` odpovídá databázi |
 | `python -m scripts.pipeline.monitoring` | propad proti očekávanému rozdělení |
 
 ---
@@ -564,6 +571,7 @@ a ani jednou to nic neohlásilo.
 | losování pro simulace | `scripts.utils.simulation` | volba jednotky i monitoring |
 | přístup k DB | `utils/config.py` | všechno |
 | zápis do DB | `utils/db_upsert.py` | všechno |
+| schéma databáze | běžící databáze → `scripts/migrations/schema.sql` (generovaný, `gen_schema.py`) | nová instalace |
 
 ### Notebooky vs. `.py`
 

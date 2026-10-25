@@ -27,7 +27,9 @@ Co se kontroluje a proti čemu
 `pravidlo`            dá pravidlo pořád zapsané číslo a shodne se
                       `betting.py` se zmrazenou definicí řádek po řádku?
 `dokumentace`         odpovídá `docs/API.md` docstringům v kódu?
-`leak`                neuniklo do verzování něco, co v něm být nemá?
+`schema`              odpovídá `scripts/migrations/schema.sql` schématu
+                      databáze? (jinak by klon stavěl jinou databázi)
+`leak`              neuniklo do verzování něco, co v něm být nemá?
 `stara-cesta`         nerozbila se přidáním nového pravidla původní cesta?
 ====================  ====================================================
 
@@ -42,7 +44,7 @@ a databáze přesto neodpoví, je to porucha a svítí červeně — jinak by ta
 tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 
-⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech osm.
+⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech devět.
 
 ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -285,6 +287,25 @@ def kontrola_dokumentace() -> int:
     return gen_api_docs.main(["--check"])
 
 
+def kontrola_schema() -> int:
+    """Odpovídá `scripts/migrations/schema.sql` schématu běžící databáze?
+
+    Soubor je druhá kopie schématu vedle databáze (`scripts/gen_schema.py`).
+    Bez téhle kontroly by se rozešel první novou migrací a klon by pak
+    stavěl databázi, se kterou kód nepracuje — a nic by to neohlásilo.
+
+    :raises ChybiPredpoklad: když v projektu není `.env` nebo na ``PATH``
+        není ``pg_dump``
+    """
+    _vyzaduj_databazi()
+    import shutil
+    if shutil.which("pg_dump") is None:
+        raise ChybiPredpoklad("pg_dump není na PATH — schéma se nedá "
+                              "z databáze vytáhnout (balík postgresql-client)")
+    from scripts import gen_schema
+    return gen_schema.main(["--check"])
+
+
 def kontrola_produkce() -> int:
     """Produkce = L1, produkční práh = backtestový, notebooky jsou tenké.
 
@@ -354,6 +375,10 @@ KONTROLY: list[Kontrola] = [
              kontrola_produkce, False),
     Kontrola("dokumentace", "docs/API.md odpovídá docstringům v kódu",
              kontrola_dokumentace, False, blokuje=False),
+    # ⚠️ `blokuje=False` ze stejného důvodu: rozešlý soubor schématu vadí
+    # klonu, ne výpočtu v téhle instalaci.
+    Kontrola("schema", "scripts/migrations/schema.sql odpovídá schématu databáze",
+             kontrola_schema, False, blokuje=False),
     # ⚠️ `blokuje=False`: únik do verzování je vážná věc, ale **se sázením
     # nesouvisí**. Tvrdit „nesázet, dokud to nesedí" by bylo věcně špatně —
     # a naučilo by to ta varování přehlížet. Řeší se před commitem, ne před
