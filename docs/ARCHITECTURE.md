@@ -517,6 +517,7 @@ dopředu, nebo propásl časné. `--davka casne | nocni` proto omezí kroky
 flowchart LR
     subgraph CA["scripts/check_all.py — jeden příkaz, jeden exit kód"]
         K0["konfigurace<br/>klíče config.yaml existují?"]
+        K9["testy<br/>čisté funkce počítají správně?"]
         K1["pokryti<br/>nechybí zápas?"]
         K2["trhy<br/>nemíchají se dva trhy?"]
         K3["produkce<br/>= L1 a = backtest?"]
@@ -527,6 +528,7 @@ flowchart LR
         K6["stara-cesta<br/>nerozbila se?"]
     end
     K0 -->|"proti"| S0["volání get_setting v kódu<br/>(ast)"]
+    K9 -->|"proti"| S9["vymyšlené vstupy<br/>tests/ (pytest)"]
     K1 -->|"proti"| S1["NHL API<br/>rozdíl množin ID"]
     K2 -->|"proti"| S2["overround nejlepšího<br/>kurzu pod 1"]
     K3 -->|"proti"| S3["l1.games_features<br/>+ ast: notebooky tenké"]
@@ -545,7 +547,8 @@ to správně", monitoring na „jak si vedeme" — prohraná série není vada.
 
 | příkaz | co ověří |
 |---|---|
-| `python scripts/check_all.py` | **všechno najednou, ~27 s** — tohle pustit před sázením |
+| `python scripts/check_all.py` | **všechno najednou, ~30 s** — tohle pustit před sázením; s `--offline` běží i na GitHubu při každém pushi (`.github/workflows/ci.yml`) |
+| `python -m pytest` | unit testy čistých funkcí (`tests/`), totéž co kontrola `testy` |
 | `python scripts/check_coverage.py --strict` | pro sezónu nechybí žádný zápas |
 | `python scripts/check_production_v1.py` | produkce = L1, práh = backtest, notebooky tenké |
 | `python scripts/gen_api_docs.py --check` | `docs/API.md` odpovídá kódu |

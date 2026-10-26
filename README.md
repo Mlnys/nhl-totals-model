@@ -72,19 +72,33 @@ nemuseli hádat půl dne dopředu. Podrobně v
 ## Kontroly
 
 ```bash
+pip install -r requirements-dev.txt     # navíc pytest
 python scripts/check_all.py             # všechno najednou, jeden exit kód
 python scripts/check_all.py --offline   # bez kontrol chodících na síť
+python -m pytest                        # jen unit testy (tests/)
 python scripts/check_no_leak.py         # neuniklo do repa něco privátního?
 ```
 
 🔴 **Při selhání se sada nepřeruší** — opak `main.py`. Kdo pustí kontroly, chce
 vědět, co všechno je rozbité, ne co se rozbilo první.
 
-Kontroly nejsou jednotkové testy. Ověřují **shodu mezi cestami, které se
-nesmějí rozejít**: že produkce počítá featury přesně jako historická vrstva,
+Většina kontrol nejsou jednotkové testy. Ověřují **shodu mezi cestami, které
+se nesmějí rozejít**: že produkce počítá featury přesně jako historická vrstva,
 že produkční práh odpovídá backtestovému, že notebooky logiku jen volají,
-a že dokumentace odpovídá kódu. Jsou to místa, kde se v tomhle projektu opravdu
-něco tiše rozešlo — víc v [`docs/METHOD.md`](docs/METHOD.md).
+a že dokumentace i schéma databáze odpovídají kódu. Jsou to místa, kde se
+v tomhle projektu opravdu něco tiše rozešlo — víc v
+[`docs/METHOD.md`](docs/METHOD.md).
+
+Jednotkové testy v [`tests/`](tests) hlídají čisté funkce, na kterých stojí
+sázka i její vyhodnocení: skóre po 60 minutách, hlavičky dnů ze zdroje kurzů,
+pravděpodobnosti gólů, de-vig, nejlepší kurz, práh λ bez úniku informace,
+dávky hracího dne. Běží na vymyšlených vstupech, bez databáze a bez pravidla,
+a každý byl ověřený i na podstrčené vadě. Jsou součástí `check_all.py`
+(kontrola `testy`, blokuje).
+
+**Na GitHubu** se při každém pushi pustí `check_all.py --offline` v čistém
+klonu ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) — tentýž
+příkaz jako lokálně.
 
 ## Co v repozitáři záměrně není
 

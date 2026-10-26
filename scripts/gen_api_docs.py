@@ -43,9 +43,10 @@ CIL = KOREN / "docs" / "API.md"
 
 #: `provoz/` je lokální provozní manuál s pomocnými skripty, mimo git
 #: (`.git/info/exclude`). Ze stejného důvodu jako `PRIVATNI` níž: dokumentace
-#: by v klonu popisovala soubory, které v repozitáři nejsou.
+#: by v klonu popisovala soubory, které v repozitáři nejsou. `tests/` jsou
+#: v gitu, ale nejsou rozhraní — co hlídají, je u testů samotných.
 VYNECHAT = {".venv", "__pycache__", "temp_outputs", ".git", ".ipynb_checkpoints",
-            "provoz"}
+            "provoz", "tests"}
 VYNECHAT_SOUBORY = {"setup.py"}
 
 #: Moduly privátní vrstvy — do `docs/API.md` se negenerují.

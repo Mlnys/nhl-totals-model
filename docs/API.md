@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -3758,6 +3758,7 @@ Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > ====================  ====================================================
 > `konfigurace`         jde přečíst každý klíč `config.yaml`, na který se kód
 >                       ptá? (jinak spadne až krok, který ho čte)
+> `testy`               projdou unit testy čistých funkcí (`tests/`)?
 > `pokryti`             chybí pro běžící sezónu nějaký zápas? (proti NHL API)
 > `trhy`                nemíchají se v kurzech dva různé trhy? (overround < 1)
 > `produkce`            počítá produkce totéž co L1 a co backtest? je notebook
@@ -3782,7 +3783,12 @@ Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 > existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 >
-> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech devět.
+> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech deset.
+>
+> ⚠️ **Na GitHubu běží při každém pushi `check_all.py --offline`** — tentýž
+> příkaz jako doma, jen v čistém klonu (`.github/workflows/ci.yml`). Co tam
+> nejde ověřit (databáze, model, pravidlo), se přeskočí; `testy`, `konfigurace`,
+> `dokumentace` a `leak` proběhnou naostro.
 >
 > ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 > Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -3797,7 +3803,8 @@ Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > ``--offline`` je tam na běh bez připojení, ne na zrychlení.
 >
 > ⚠️ Naměřené časy (19. 9. 2026): pokryti 21 s, trhy 1 s, produkce 2 s,
-> dokumentace <1 s, pravidlo 2 s, stara-cesta 1 s.
+> dokumentace <1 s, pravidlo 2 s, stara-cesta 1 s; později přidané schema
+> <1 s (25. 10.) a testy 1 s (26. 10.).
 
 **Konstanty**
 
@@ -3863,6 +3870,21 @@ Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > ⚠️ Volání, jehož argument není literál, se ověřit nedá — vypíše se,
 > ale kontrolu neshodí.
+
+#### `kontrola_testy() -> int`
+
+> Unit testy čistých funkcí (`tests/`) — počítají produkční funkce, jak mají?
+>
+> Testy běží na vymyšlených vstupech, bez databáze, modelu a pravidla, takže
+> projdou i v čistém klonu a na GitHubu. Každý byl ověřený i na podstrčené
+> vadě (neodečtené prodloužení, dnešek v prahu λ, useknutý chvost
+> v `goal_probs()` …).
+>
+> 🔴 **Blokuje.** Neprošlý test znamená, že funkce, na které stojí sázka
+> nebo její vyhodnocení, počítá jinak, než má.
+>
+> :raises ChybiPredpoklad: když není nainstalovaný pytest
+>     (``pip install -r requirements-dev.txt``)
 
 #### `kontrola_pokryti() -> int`
 
@@ -4454,7 +4476,7 @@ Rozsah: **35 modulů, 321 funkcí a metod**. Architekturu a tok dat popisuje [AR
 |---|---|
 | `KOREN` | `pathlib.Path(__file__).resolve().parent.parent` |
 | `CIL` | `KOREN / 'docs' / 'API.md'` |
-| `VYNECHAT` | `{'.venv', '__pycache__', 'temp_outputs', '.git', '.ipynb_checkpoints', 'provoz'}` |
+| `VYNECHAT` | `{'.venv', '__pycache__', 'temp_outputs', '.git', '.ipynb_checkpoints', 'provoz', 'tests'}` |
 | `VYNECHAT_SOUBORY` | `{'setup.py'}` |
 | `PRIVATNI` | `{'scripts/variant_a.py', 'scripts/evaluate_model.py', 'scripts/export_variant_a_bets.py', 'scripts/staking.…` |
 | `SKUPINY` | `[('main.py', 'Vstupní bod denního běhu'), ('scripts/pipeline/', 'Produkční pipeline (`scripts/pipeline/`)')…` |

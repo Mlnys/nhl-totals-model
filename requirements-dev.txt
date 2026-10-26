@@ -1,0 +1,11 @@
+# Vývoj a kontroly: produkční závislosti + pytest.
+#
+#     pip install -r requirements-dev.txt
+#     pip install -e .
+#
+# Odděleně od requirements.txt, protože denní běh testy nepotřebuje.
+# Verze zapsaná přesně ze stejného důvodu jako tam.
+
+-r requirements.txt
+
+pytest==8.4.2

@@ -20,6 +20,7 @@ Co se kontroluje a proti čemu
 ====================  ====================================================
 `konfigurace`         jde přečíst každý klíč `config.yaml`, na který se kód
                       ptá? (jinak spadne až krok, který ho čte)
+`testy`               projdou unit testy čistých funkcí (`tests/`)?
 `pokryti`             chybí pro běžící sezónu nějaký zápas? (proti NHL API)
 `trhy`                nemíchají se v kurzech dva různé trhy? (overround < 1)
 `produkce`            počítá produkce totéž co L1 a co backtest? je notebook
@@ -44,7 +45,12 @@ a databáze přesto neodpoví, je to porucha a svítí červeně — jinak by ta
 tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 
-⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech devět.
+⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech deset.
+
+⚠️ **Na GitHubu běží při každém pushi `check_all.py --offline`** — tentýž
+příkaz jako doma, jen v čistém klonu (`.github/workflows/ci.yml`). Co tam
+nejde ověřit (databáze, model, pravidlo), se přeskočí; `testy`, `konfigurace`,
+`dokumentace` a `leak` proběhnou naostro.
 
 ⚠️ **Monitoring sázek tu schválně NENÍ** (`scripts/pipeline/monitoring.py`).
 Kontroly odpovídají na „počítá se to správně"; monitoring na „jak si vedeme".
@@ -59,7 +65,8 @@ a hlavička MoneyPucku. Proto se dělí podle sítě, ne podle času —
 ``--offline`` je tam na běh bez připojení, ne na zrychlení.
 
 ⚠️ Naměřené časy (19. 9. 2026): pokryti 21 s, trhy 1 s, produkce 2 s,
-dokumentace <1 s, pravidlo 2 s, stara-cesta 1 s.
+dokumentace <1 s, pravidlo 2 s, stara-cesta 1 s; později přidané schema
+<1 s (25. 10.) a testy 1 s (26. 10.).
 """
 
 from __future__ import annotations
@@ -205,6 +212,33 @@ def kontrola_konfigurace() -> int:
     print(f"   {len(klice)} klíčů z {cfg.SETTINGS_PATH.name}, všechny čitelné: "
           + ", ".join(sorted(klice)))
     return 0
+
+
+def kontrola_testy() -> int:
+    """Unit testy čistých funkcí (`tests/`) — počítají produkční funkce, jak mají?
+
+    Testy běží na vymyšlených vstupech, bez databáze, modelu a pravidla, takže
+    projdou i v čistém klonu a na GitHubu. Každý byl ověřený i na podstrčené
+    vadě (neodečtené prodloužení, dnešek v prahu λ, useknutý chvost
+    v `goal_probs()` …).
+
+    🔴 **Blokuje.** Neprošlý test znamená, že funkce, na které stojí sázka
+    nebo její vyhodnocení, počítá jinak, než má.
+
+    :raises ChybiPredpoklad: když není nainstalovaný pytest
+        (``pip install -r requirements-dev.txt``)
+    """
+    import importlib.util
+    import subprocess
+    if importlib.util.find_spec("pytest") is None:
+        raise ChybiPredpoklad("pytest není nainstalovaný — "
+                              "pip install -r requirements-dev.txt")
+    # Zvlášť proces: testy si přepisují funkce (monkeypatch) a nemají co
+    # ovlivnit kontroly, které běží po nich.
+    koren = Path(__file__).resolve().parents[1]
+    vysledek = subprocess.run([sys.executable, "-m", "pytest", "-q",
+                               "-p", "no:cacheprovider"], cwd=koren)
+    return 0 if vysledek.returncode == 0 else 1
 
 
 def kontrola_pokryti() -> int:
@@ -367,6 +401,8 @@ class Kontrola:
 KONTROLY: list[Kontrola] = [
     Kontrola("konfigurace", "každý klíč config.yaml, na který se kód ptá, existuje",
              kontrola_konfigurace, False),
+    Kontrola("testy", "unit testy čistých funkcí (tests/)",
+             kontrola_testy, False),
     Kontrola("pokryti", "pokrytí dat proti NHL API — nechybí zápas?",
              kontrola_pokryti, True),
     Kontrola("trhy", "nemíchají se v kurzech dva různé trhy?",
