@@ -3,7 +3,7 @@
 # Tentýž příkaz jako doma. Co potřebuje databázi, model nebo pravidlo, se
 # v čistém klonu přeskočí (⏭️); testy, konfigurace, dokumentace a kontrola
 # úniku proběhnou naostro.
-name: kontroly
+name: checks
 
 on:
   push:

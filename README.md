@@ -1,166 +1,267 @@
-# NHL Over/Under — model a produkční pipeline
+# NHL Totals Model
 
-> **In English.** A data pipeline and statistical model for NHL over/under
-> (total goals) betting markets. Five data sources feed a layered PostgreSQL
-> warehouse (L0 raw → L1 features → L2 model); a Poisson GLM predicts expected
-> goals per team, converts them to fair odds and compares them against
-> bookmaker prices. The repository contains the **machine**, not the strategy:
-> the selection rule, the trained model and the research that produced them are
-> deliberately not part of it (see *Co v repozitáři záměrně není*). Everything
-> is documented in Czech; [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) has
-> diagrams that read without the language.
+[![checks](https://github.com/Mlnys/nhl-totals-model/actions/workflows/ci.yml/badge.svg)](https://github.com/Mlnys/nhl-totals-model/actions/workflows/ci.yml)
 
----
+An end-to-end data project: a layered PostgreSQL warehouse, a Poisson model
+and a daily production pipeline that look for value bets on **total goals in
+NHL games** (over/under, settled on the 60-minute result). It has been running
+daily in production since the 2026/27 season opener.
 
-## Co to je
+> **This repository holds the machine, not the strategy.** The concrete
+> selection rule, the trained model and the research behind them are
+> deliberately left out — see [What is deliberately not
+> here](#what-is-deliberately-not-here). Code comments, the CLI and the
+> documents in [`docs/`](docs) are in Czech; this README is the English entry
+> point, and the diagrams in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+> are readable without knowing Czech.
 
-Hledání value bets na počet gólů v zápasech NHL. Data se sbírají z pěti zdrojů,
-ukládají do PostgreSQL ve třech vrstvách, model z nich odhadne očekávané góly
-obou týmů, sečte je na `λ_total`, převede na férové kurzy a porovná s nabídkou
-sázkovek. Co projde výběrovým pravidlem, se zapíše jako doporučená sázka —
-a některý z dalších běhů ji sám vyhodnotí.
+## Project in numbers
 
-**Není to hotový výdělek.** Je to experiment s ohraničenou cenou a předem
-známou dobou splatnosti; k tomu patří i kód, který měří, jestli se výsledek
-ještě vejde do toho, co se čekalo.
+*As of 27 October 2026.*
 
-## Vrstvy
+| | |
+|---|---|
+| **In production** | daily since the season opener on 29 Sep 2026; live pre-match odds captured on 17 game days so far |
+| **History** | 6,700+ games — five complete regular seasons (2021/22–2025/26) plus the live one |
+| **Odds** | ~139,000 historical odds rows (up to 4 bookmakers × 6 goal lines) and 3,000+ pre-match rows captured live, which can never be backfilled |
+| **Warehouse** | 5 sources → 3 layers → 9 tables; 80+ columns per game in the feature layer |
+| **Code** | ~11,700 lines of Python in 47 files |
+| **Quality** | 42 unit tests and 10 consistency checks, run by CI on every push |
 
-| vrstva | co v ní je | modul |
+## What it does
+
+Every game day, in this order:
+
+1. **Odds first.** Download over/under odds for the day's games from every
+   bookmaker. It is the only data that can never be fetched later, so it runs
+   first and on its own.
+2. **Prepare.** Pull results, advanced stats and goalie appearances, rebuild
+   the feature layer, settle earlier bets, check the bankroll drawdown, verify
+   that no game of the season is missing, and generate the day's input file.
+3. **Starting goalies** are added manually. No source confirms them with
+   certainty before the game, so the input is a consensus of several sites —
+   and a missing goalie stops the run instead of falling back to a silent
+   default.
+4. **Bets.** Build features for the day's games, predict expected goals for
+   each team (λ), turn them into fair odds on every goal line and compare
+   those with the best available price. The selection rule picks at most one
+   bet per game and writes it to the bet log; a later run settles it.
+
+On weekends and holidays, some games start in the European afternoon and the
+rest at night. The game day is then run in two batches, so that the starting
+goalies for the night games do not have to be guessed half a day in advance.
+
+**It is not a proven money-maker.** It is an experiment with a bounded cost and
+a known horizon, and part of the code measures whether live results still fall
+within what the backtest led to expect.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph SRC["Sources"]
+        NHL["NHL API<br/>schedule, scores, goalies"]
+        MP["MoneyPuck<br/>xG, shot metrics"]
+        BX["BetExplorer<br/>historical odds"]
+        OP["OddsPortal<br/>pre-match odds"]
+    end
+
+    subgraph DB["PostgreSQL"]
+        L0[("L0 raw<br/>mirror of each source")]
+        L1[("L1 features<br/>one row per game")]
+        L2[("L2 predictions<br/>and bet log")]
+    end
+
+    GK["Starting goalies<br/>manual input"]
+    M["Poisson GLM<br/>expected goals λ"]
+    E["fair odds vs<br/>best price = edge"]
+    R{"selection rule<br/>(private)"}
+    T["bet slip"]
+
+    NHL & MP & BX & OP --> L0
+    L0 --> L1
+    L1 --> M
+    GK --> M
+    M --> E
+    L0 -->|"today's odds"| E
+    E --> R
+    R --> T
+    R --> L2
+    L1 -->|"60-minute result"| L2
+```
+
+| layer | what it holds | module |
 |---|---|---|
-| **L0** | surová data, věrné zrcadlo zdrojů — výsledky, kurzy po sázkovkách, pokročilé statistiky, brankáři | [`scripts/pipeline/l0.py`](scripts/pipeline/l0.py) |
-| **L1** | featury na úrovni tým–zápas: rolling okna, únava, cestování, kvalita brankáře | [`scripts/pipeline/l1_features.py`](scripts/pipeline/l1_features.py) |
-| **L2** | Poisson GLM → `λ_total` → férové kurzy → edge → výběr sázek → evidence a vyhodnocení | [`scripts/pipeline/l2_production.py`](scripts/pipeline/l2_production.py) |
+| **L0** | raw data, a faithful mirror of each source with its own keys — results, odds per bookmaker, advanced stats, goalies, arena distances | [`scripts/pipeline/l0.py`](scripts/pipeline/l0.py) |
+| **L1** | one row per game: goals and expected goals over the last 5 and 10 games, shot metrics (Corsi, Fenwick, high-danger shots), rest and back-to-backs, travel, goalie form | [`scripts/pipeline/l1_features.py`](scripts/pipeline/l1_features.py) |
+| **L2** | Poisson GLM → λ → fair odds → edge → bet selection → bet log and settlement | [`scripts/pipeline/l2_production.py`](scripts/pipeline/l2_production.py) |
 
-Celý tok od zdrojů k sázkovému lístku, včetně diagramů a invariantů, je
-v [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Referenční popis každé funkce
-je v [`docs/API.md`](docs/API.md) — 🔴 **generovaný z docstringů, needitovat ručně.**
+The full flow with every table, key and invariant is in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); every function is described in
+[`docs/API.md`](docs/API.md), which is generated from docstrings.
 
-## Spuštění
-Předpokládá běžící PostgreSQL a nainstalované Chromium + chromedriver téže hlavní verze.
+## Key parts of the project
+
+**Warehouse.** L0 mirrors each source with its own keys, L1 holds one row of
+features per game, L2 holds predictions and the bet log. Loads are idempotent
+upserts; the table of live odds is append-only, because its history cannot be
+fetched again.
+
+**Source matching.** Each source has its own game id, team naming and time
+zone. Games are paired by teams and exact score, with a date shift of 0 or +1
+day; an ambiguous pair is an error, never a guess. The game day is always the
+NHL's (Eastern time), never the date a source displays.
+
+**Features.** Rolling features use only games played before the one being
+predicted, and the threshold the selection rule applies on a given day is
+computed only from previous days of the same season — the same way in the
+backtest and in production.
+
+**Shared calculations.** Training, backtest and production import the same
+functions (for example [`scripts/utils/betting.py`](scripts/utils/betting.py));
+notebooks only call modules. A check recomputes production features and
+thresholds from the historical layer and compares them row by row.
+
+**Checks before betting.** The history must be complete before a betting day,
+a step that downloads nothing fails instead of reporting success, and odds of
+two different markets (60 minutes vs. including overtime) must never mix. See
+[Checks and CI](#checks-and-ci).
+
+**Evaluation.** Walk-forward backtests, bootstrap confidence intervals
+clustered by game, progress measured by log-loss against the de-vigged market
+rather than by backtest profit, and new hypotheses pre-registered before they
+are tested — see [`docs/METHOD.md`](docs/METHOD.md).
+
+## What is deliberately not here
+
+The repository is **the skeleton of the project, not its complete backup.**
+
+| missing | why |
+|---|---|
+| **the selection rule** — the values in `strategy.yaml` | it is the one part that is a business decision in itself |
+| **the trained model** (`model/`) | generated by code from data; it does not belong in version control |
+| **data** (`data/`, database dumps) | can be downloaded again, and one file exceeds GitHub's limit |
+| **research** — feature search, stake sizing, diagnostics | it describes *how* the rule was reached |
+
+**What follows from that:** a clone installs and the checks run, but those that
+need the database, the model or the rule are **skipped** (⏭️), not failed. With
+its own database a clone computes λ predictions but **does not build a bet** —
+it stops at the selection step, saying that `strategy.yaml` is missing. That is
+by design. The shape of the rule is described in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and its configuration template
+is [`strategy.example.yaml`](strategy.example.yaml) — only the values are
+missing.
+
+## Running it
+
+Requires a running PostgreSQL, and Chromium with chromedriver of the same major
+version.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-pip install -e .                  # ať `import scripts.…` funguje i v noteboocích
+pip install -e .                         # so that `import scripts.…` works in notebooks too
 
-cp .env.example .env              # přístup k databázi
-cp strategy.example.yaml strategy.yaml   # výběrové pravidlo (viz níž)
-createdb nhl_betting_project      # prázdná databáze a schéma (viz níž)
+cp .env.example .env                     # database credentials
+cp strategy.example.yaml strategy.yaml   # selection rule (placeholders)
+createdb nhl_betting_project             # empty database with the full schema
 psql -v ON_ERROR_STOP=1 --single-transaction -d nhl_betting_project \
      -f scripts/migrations/schema.sql
 
-python main.py vse --dry-run      # jen vypíše pořadí kroků
-python main.py --only kurzy       # kurzy nejbližšího hracího dne — první, nevratné
-python main.py priprava           # sběr dat, kontrola úplnosti, šablona vstupu
-#   ↑ tady se ručně doplní startující brankáři do input/input.json
-python main.py sazky              # predikce + sázkový lístek
+python main.py vse --dry-run             # only print the order of steps
+python main.py --only kurzy              # odds for the next game day — first, irreversible
+python main.py priprava                  # data collection, completeness check, input file
+#   ↑ starting goalies are added to input/input.json manually here
+python main.py sazky                     # predictions + bet slip
 ```
 
-Denní běh je **krok `kurzy`, fáze `priprava` (osm kroků) a fáze `sazky`**.
-Kurzy jdou první a samostatně, protože jako jediná data se zpětně stáhnout
-nedají. Mezi přípravou a sázkami je nutný ruční zásah: startující brankáři
-nejsou před zápasem v žádném API a skládají se z konsenzu několika zdrojů.
-Chybějící brankář je **tvrdá chyba**, ne tichá výchozí hodnota — jinak by
-featura vyšla stejně u všech zápasů a nic by to neohlásilo.
+The CLI speaks Czech: `kurzy` = odds, `priprava` = preparation (eight steps),
+`sazky` = bets, `vse` = everything, `--davka casne | nocni` = early / night
+batch.
 
-O víkendech, kdy část zápasů začíná odpoledne a zbytek v noci, se hrací den
-dělí na dvě dávky (`--davka casne | nocni`), aby se brankáři nočních zápasů
-nemuseli hádat půl dne dopředu. Podrobně v
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), kapitola 7.
+**Database schema.** [`scripts/migrations/schema.sql`](scripts/migrations/schema.sql)
+builds all nine tables in the `l0`, `l1` and `l2` schemas as they are today. It
+is **not written by hand**: [`scripts/gen_schema.py`](scripts/gen_schema.py)
+generates it from the running database (`pg_dump --schema-only`), and the
+`schema` check makes sure the two have not drifted apart. Migrations
+`0001`–`0004` are history for the database that predates them; they are not
+run on a database built from `schema.sql`.
 
-## Kontroly
+Credentials are **never in code** — they are read from `.env` through
+[`scripts/utils/config.py`](scripts/utils/config.py). Run parameters (goal
+lines, windows, delays) live in [`config.yaml`](config.yaml), which **is**
+version-controlled: every number in it changes results, so a change has to
+show up in the diff.
+
+## Checks and CI
 
 ```bash
-pip install -r requirements-dev.txt     # navíc pytest
-python scripts/check_all.py             # všechno najednou, jeden exit kód
-python scripts/check_all.py --offline   # bez kontrol chodících na síť
-python -m pytest                        # jen unit testy (tests/)
-python scripts/check_no_leak.py         # neuniklo do repa něco privátního?
+pip install -r requirements-dev.txt     # adds pytest
+python scripts/check_all.py             # everything at once, one exit code
+python scripts/check_all.py --offline   # without checks that need the network
+python -m pytest                        # unit tests only
 ```
 
-🔴 **Při selhání se sada nepřeruší** — opak `main.py`. Kdo pustí kontroly, chce
-vědět, co všechno je rozbité, ne co se rozbilo první.
+The suite **does not stop at the first failure** — the opposite of `main.py`.
+Whoever runs the checks wants to know everything that is broken, not just what
+broke first. A failing blocking check means: do not bet today.
 
-Většina kontrol nejsou jednotkové testy. Ověřují **shodu mezi cestami, které
-se nesmějí rozejít**: že produkce počítá featury přesně jako historická vrstva,
-že produkční práh odpovídá backtestovému, že notebooky logiku jen volají,
-a že dokumentace i schéma databáze odpovídají kódu. Jsou to místa, kde se
-v tomhle projektu opravdu něco tiše rozešlo — víc v
-[`docs/METHOD.md`](docs/METHOD.md).
+| check | what it guards | in a clean clone |
+|---|---|---|
+| `konfigurace` | every `config.yaml` key the code asks for exists | ✅ |
+| `testy` | unit tests of the pure functions in [`tests/`](tests) | ✅ |
+| `dokumentace` | `docs/API.md` matches the docstrings | ✅ |
+| `leak` | nothing private has reached the git index | ✅ |
+| `trhy` | odds never mix two different markets | ⏭️ needs the database |
+| `schema` | `schema.sql` matches the database | ⏭️ needs the database |
+| `produkce` | production features = historical layer, production threshold = backtest, notebooks stay thin | ⏭️ needs the database and model |
+| `pravidlo` | the rule reproduces its recorded result and matches `betting.py` | ⏭️ private layer |
+| `stara-cesta` | the original calculation path still works | ⏭️ private layer |
+| `pokryti` | no game of the season is missing, against the NHL API | not run offline |
 
-Jednotkové testy v [`tests/`](tests) hlídají čisté funkce, na kterých stojí
-sázka i její vyhodnocení: skóre po 60 minutách, hlavičky dnů ze zdroje kurzů,
-pravděpodobnosti gólů, de-vig, nejlepší kurz, práh λ bez úniku informace,
-dávky hracího dne. Běží na vymyšlených vstupech, bez databáze a bez pravidla,
-a každý byl ověřený i na podstrčené vadě. Jsou součástí `check_all.py`
-(kontrola `testy`, blokuje).
+Most of these are not unit tests. They check **agreement between paths that
+must not drift apart** — production against the historical layer, the
+production threshold against the backtest, documentation and schema against
+the code. Those are exactly the places where something in this project once
+drifted silently.
 
-**Na GitHubu** se při každém pushi pustí `check_all.py --offline` v čistém
-klonu ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) — tentýž
-příkaz jako lokálně.
+The unit tests cover the pure functions that a bet and its settlement rest on:
+the 60-minute score, date headers from the odds site, goal probabilities,
+de-vigging, best price, the leakage-free threshold, game-day batches. They run
+on made-up inputs, without a database and without the rule, and each was also
+checked against a planted bug.
 
-## Co v repozitáři záměrně není
+**On GitHub**, every push runs `check_all.py --offline` in a clean clone
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) — the same command as
+locally.
 
-Repozitář je **kostra projektu, ne jeho úplná záloha.**
+## Repository layout
 
-| co chybí | proč |
+| path | what |
 |---|---|
-| **výběrové pravidlo** — konkrétní hodnoty v `strategy.yaml` | je to jediná část, která je sama o sobě obchodním rozhodnutím |
-| **natrénovaný model** (`model/`) | generuje ho kód z dat; do verzování nepatří |
-| **data** (`data/`, dumpy databáze) | znovu stažitelné, a jeden soubor má přes limit GitHubu |
-| **výzkum** — hledání featur, volba velikosti sázky, diagnostiky | popisuje, *jak* se k pravidlu došlo |
-
-**Co z toho plyne:** klon se nainstaluje a kontroly doběhnou, ale ty, které
-potřebují databázi, model nebo pravidlo, se **přeskočí** jako ⏭️ — ne selžou.
-S vlastní databází spočítá klon predikce λ, ale **nesestaví sázku**: zastaví
-se na kroku výběru s hláškou, že chybí `strategy.yaml`. Je to záměr, ne
-nedodělek.
-
-### Databázové schéma
-
-Prázdnou databázi postaví
-[`scripts/migrations/schema.sql`](scripts/migrations/schema.sql) — DDL všech
-devíti tabulek ve schématech `l0`, `l1` a `l2` v dnešním stavu:
-
-```bash
-createdb nhl_betting_project
-psql -v ON_ERROR_STOP=1 --single-transaction -d nhl_betting_project \
-     -f scripts/migrations/schema.sql
-```
-
-Soubor se **nepíše ručně** — generuje ho z běžící databáze
-[`scripts/gen_schema.py`](scripts/gen_schema.py) (`pg_dump --schema-only`)
-a kontrola `schema` v `check_all.py` hlídá, že se s databází nerozešel.
-Migrace `0001`–`0004` jsou historie pro databázi, která vznikla před nimi
-(šest tabulek se zakládalo v prototypech); na databázi postavené ze
-`schema.sql` se nespouštějí. `upsert_dataframe_to_postgres()` tabulky sám
-nezakládá — dělá `INSERT`, ne `CREATE`.
-
-Tvar pravidla je popsaný v [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-a šablona konfigurace v [`strategy.example.yaml`](strategy.example.yaml) —
-chybí jen hodnoty.
+| [`main.py`](main.py) | the single entry point: phases `priprava` and `sazky`, manual steps `kurzy` and `kurzy-historie` |
+| [`scripts/pipeline/`](scripts/pipeline) | the layers and the daily run (`DayRun`), settlement, monitoring |
+| [`scripts/utils/`](scripts/utils) | source clients, betting math, evaluation, configuration |
+| [`scripts/`](scripts) | checks (`check_*.py`) and generators of the schema and API docs |
+| [`scripts/migrations/`](scripts/migrations) | `schema.sql` (generated) and historical migrations |
+| [`scripts/prototypes/`](scripts/prototypes) | thin notebooks that only call the modules |
+| [`tests/`](tests) | unit tests |
+| [`docs/`](docs) | architecture, API reference (generated), method, scraping — in Czech |
 
 ## Scraping
 
-Čtyři z pěti zdrojů se stahují. Projekt k tomu má doloženou rozvahu:
-změřený `robots.txt` obou komerčních zdrojů, respektované zakázané cesty,
-prodlevy, podmíněné stahování a pojistky proti zbytečné zátěži.
-Podrobně v [`docs/SCRAPING.md`](docs/SCRAPING.md).
+Four of the sources are downloaded from the web. The project has a documented
+assessment for each: measured `robots.txt` of both commercial sources,
+forbidden paths respected, delays, conditional downloads and safeguards
+against needless load — see [`docs/SCRAPING.md`](docs/SCRAPING.md).
 
-⚠️ **Nízké riziko je dané objemem a tempem, ne neviditelností** — a modul se
-za nikoho jiného nevydává.
+⚠️ **The low risk comes from volume and pace, not from being invisible** — and
+the code does not pretend to be anyone else.
 
-## Prostředí
+## Environment
 
 | | |
 |---|---|
 | Python | 3.11 |
-| databáze | PostgreSQL |
-| prohlížeč | Chromium + chromedriver (headless, jen pro jeden ze zdrojů) |
-
-Přihlašovací údaje se **nikdy nepíšou do kódu** — čtou se z `.env`
-přes [`scripts/utils/config.py`](scripts/utils/config.py).
-Parametry běhu (linie, okna, prodlevy) jsou v [`config.yaml`](config.yaml)
-a ten **ve verzování je**: každé číslo v něm mění výsledky, takže jeho změna
-má být vidět v diffu.
+| database | PostgreSQL (developed on 17) |
+| browser | Chromium + chromedriver (headless, for one source only) |
