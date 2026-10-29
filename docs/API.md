@@ -322,7 +322,7 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > brankáře hlásí jako chybu a produkční běh na něj spadne.
 >
 > Dávky (rozhodnuto 5. 10. 2026)
-> ---------------------------------
+> ------------------------------
 > O víkendech začíná část zápasů odpoledne nebo večer našeho času, zbytek
 > v noci. Kdo chystá vstup na zápas v 19:00, musel by brankáře nočních zápasů
 > hádat zhruba 12 hodin dopředu. ``--davka casne | nocni`` proto vezme jen
@@ -746,7 +746,7 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > v produkci, výběrová pravidla byla ve dvou noteboocích, a useknuté
 > ``poisson.pmf`` způsobilo, že backtest ukazoval sázky, které produkce nikdy
 > nenavrhne, a nic to neohlásí. 1:1 tedy znamená **táž volaná
-> funkce**, a to se dá ověřit — viz `scripts/check_pipeline_parity.py`.
+> funkce**, a to se dá ověřit — viz `scripts/check_production_v1.py`.
 >
 > Co běh dělá
 > -----------
@@ -1413,7 +1413,7 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 ### `scripts/pipeline/upcoming_odds.py`
 
-> Kurzy na NADCHÁZEJÍCÍ zápasy — poslední neověřený článek řetězce (bod A1).
+> Kurzy na NADCHÁZEJÍCÍ zápasy — jediný zdroj ceny, za kterou se sází.
 >
 > Zdroj: OddsPortal. **Rozhodnuto měřením 17. 9. 2026, ne preferencí:**
 >
@@ -1965,10 +1965,10 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 > Fair odds, de-vigging, edge a výběrová pravidla value bets.
 >
-> Tenhle výpočet byl zkopírovaný v `baseline_L2_training_poisson_model`
-> a `baseline_L2_production_prediction`. Musí být v obou identický — jinak
-> backtest měří jiné sázky, než produkce doporučuje — a přitom nic neupozorní,
-> když se rozejdou. Proto žije na jednom místě.
+> Tenhle výpočet býval zkopírovaný v tréninkovém i produkčním notebooku.
+> Trénink i produkce ho musí počítat identicky — jinak backtest měří jiné
+> sázky, než produkce doporučuje — a přitom nic neupozorní, když se rozejdou.
+> Proto žije na jednom místě a obojí ho volá odsud.
 >
 > **Trh je 60 minut.** Všechno tady se týká základní hrací doby bez prodloužení
 > a nájezdů — viz `docs/ARCHITECTURE.md`, invariant č. 1. Vypořádání včetně
@@ -2398,19 +2398,19 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 > Vyhodnocení modelu: jeden fixní split i walk-forward, parametrizované sezónami.
 >
-> Vzniklo 7. 9. 2026 jako krok 3 plánu „model do ziskové podoby". Nahrazuje ruční
-> úpravy `baseline_L2_training_poisson_model.ipynb`, ve kterém je split natvrdo
+> Vzniklo 7. 9. 2026 jako krok 3 plánu „model do ziskové podoby". Nahradilo ruční
+> úpravy tehdejšího tréninkového notebooku, ve kterém byl split natvrdo
 > (trénink 2021/22–2023/24, validace jen 2025/26 — řádek s 2024/2025 zakomentovaný),
 > takže se z něj referenční číslo přes obě sezóny bez zásahu do kódu nedalo dostat.
 >
-> Dělá **přesně totéž** co notebook — tytéž utils, tentýž join přes NHL ID, tytéž
-> filtry z `bt.select_value_bets()`. Ověřeno proti tehdy publikované referenci na
-> desetinu přesně.
+> Dělá **přesně totéž** co tehdejší notebook — tytéž utils, tentýž join přes NHL
+> ID, tytéž filtry z `bt.select_value_bets()`. Ověřeno proti tehdy publikované
+> referenci na desetinu přesně.
 >
-> Dvě věci, které notebook neumí a kritérium go/no-go je potřebuje:
+> Dvě věci, které notebook neuměl a kritérium go/no-go je potřebuje:
 >
 > * **`walk_forward()`** — model se pro každou vyhodnocovanou sezónu trénuje jen
->   na sezónách před ní. Notebook má jeden fixní split, takže na 2025/26 pouští
+>   na sezónách před ní. Notebook měl jeden fixní split, takže na 2025/26 pouštěl
 >   model starý dvě sezóny.
 > * **`tune()` + vnořené ladění** — filtry se vybírají na poslední sezóně
 >   tréninkového okna, ne na té, na které se pak měří. Původní prahy vznikly
@@ -2940,7 +2940,7 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > OddsPortal mezitím přepsal a **scraper zapsaný v notebooku přestal fungovat**:
 >
 > =====================================  =====================================
-> co bylo v `baseline_L2_production_…`   jak to je dnes
+> co měl původní notebook                jak to je dnes
 > =====================================  =====================================
 > ``div[data-testid=                     ``data-testid`` na stránce **není
 > "over-under-collapsed-row"]``          ani jednou** (0 výskytů v celém HTML);
@@ -3380,8 +3380,8 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > potřebují posloupnost zápasů jednoho týmu, ne posloupnost zápasů. Model je
 > proto taky na téhle úrovni a `λ_total = λ_home + λ_away`.
 >
-> Blok byl doslova zkopírovaný v `L1_transformation_history` a
-> `baseline_L2_production_prediction` — v obou 1 246 znaků, bajt v bajt stejné.
+> Blok býval doslova zkopírovaný v notebooku `L1_transformation_history`
+> i v tehdejším produkčním notebooku — v obou 1 246 znaků, bajt v bajt stejné.
 > To je přesně ta duplicita, kde se trénink a produkce můžou rozejít, aniž by to
 > cokoli ohlásilo.
 
@@ -3783,7 +3783,8 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 > existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 >
-> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech deset.
+> ⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje
+> nic a běží všech deset.
 >
 > ⚠️ **Na GitHubu běží při každém pushi `check_all.py --offline`** — tentýž
 > příkaz jako doma, jen v čistém klonu (`.github/workflows/ci.yml`). Co tam

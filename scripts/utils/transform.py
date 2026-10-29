@@ -4,8 +4,8 @@ Featury se počítají na úrovni **tým–zápas** — rolling průměry útoku
 potřebují posloupnost zápasů jednoho týmu, ne posloupnost zápasů. Model je
 proto taky na téhle úrovni a `λ_total = λ_home + λ_away`.
 
-Blok byl doslova zkopírovaný v `L1_transformation_history` a
-`baseline_L2_production_prediction` — v obou 1 246 znaků, bajt v bajt stejné.
+Blok býval doslova zkopírovaný v notebooku `L1_transformation_history`
+i v tehdejším produkčním notebooku — v obou 1 246 znaků, bajt v bajt stejné.
 To je přesně ta duplicita, kde se trénink a produkce můžou rozejít, aniž by to
 cokoli ohlásilo.
 """

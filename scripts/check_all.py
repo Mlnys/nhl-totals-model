@@ -45,7 +45,8 @@ a databáze přesto neodpoví, je to porucha a svítí červeně — jinak by ta
 tolerance uměla zamlčet výpadek v den, kdy se sází. Rozlišuje se podle
 existence souboru, ne podle typu chyby; viz `ChybiPredpoklad`.
 
-⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje nic a běží všech deset.
+⚠️ V úplné instalaci (s databází, modelem i pravidlem) se tedy nepřeskakuje
+nic a běží všech deset.
 
 ⚠️ **Na GitHubu běží při každém pushi `check_all.py --offline`** — tentýž
 příkaz jako doma, jen v čistém klonu (`.github/workflows/ci.yml`). Co tam

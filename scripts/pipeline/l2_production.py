@@ -13,7 +13,7 @@ to stalo nejmíň třikrát: wide→long byl bajt v bajt zkopírovaný v L1 i
 v produkci, výběrová pravidla byla ve dvou noteboocích, a useknuté
 ``poisson.pmf`` způsobilo, že backtest ukazoval sázky, které produkce nikdy
 nenavrhne, a nic to neohlásí. 1:1 tedy znamená **táž volaná
-funkce**, a to se dá ověřit — viz `scripts/check_pipeline_parity.py`.
+funkce**, a to se dá ověřit — viz `scripts/check_production_v1.py`.
 
 Co běh dělá
 -----------

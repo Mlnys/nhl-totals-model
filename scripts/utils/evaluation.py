@@ -1,18 +1,18 @@
 """Vyhodnocení modelu: jeden fixní split i walk-forward, parametrizované sezónami.
 
-Vzniklo 7. 9. 2026 jako krok 3 plánu „model do ziskové podoby". Nahrazuje ruční
-úpravy `baseline_L2_training_poisson_model.ipynb`, ve kterém je split natvrdo
+Vzniklo 7. 9. 2026 jako krok 3 plánu „model do ziskové podoby". Nahradilo ruční
+úpravy tehdejšího tréninkového notebooku, ve kterém byl split natvrdo
 (trénink 2021/22–2023/24, validace jen 2025/26 — řádek s 2024/2025 zakomentovaný),
 takže se z něj referenční číslo přes obě sezóny bez zásahu do kódu nedalo dostat.
 
-Dělá **přesně totéž** co notebook — tytéž utils, tentýž join přes NHL ID, tytéž
-filtry z `bt.select_value_bets()`. Ověřeno proti tehdy publikované referenci na
-desetinu přesně.
+Dělá **přesně totéž** co tehdejší notebook — tytéž utils, tentýž join přes NHL
+ID, tytéž filtry z `bt.select_value_bets()`. Ověřeno proti tehdy publikované
+referenci na desetinu přesně.
 
-Dvě věci, které notebook neumí a kritérium go/no-go je potřebuje:
+Dvě věci, které notebook neuměl a kritérium go/no-go je potřebuje:
 
 * **`walk_forward()`** — model se pro každou vyhodnocovanou sezónu trénuje jen
-  na sezónách před ní. Notebook má jeden fixní split, takže na 2025/26 pouští
+  na sezónách před ní. Notebook měl jeden fixní split, takže na 2025/26 pouštěl
   model starý dvě sezóny.
 * **`tune()` + vnořené ladění** — filtry se vybírají na poslední sezóně
   tréninkového okna, ne na té, na které se pak měří. Původní prahy vznikly

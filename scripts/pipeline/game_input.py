@@ -23,7 +23,7 @@ u každého zápasu — tiše a u všech stejně. Proto :func:`validate` chyběj
 brankáře hlásí jako chybu a produkční běh na něj spadne.
 
 Dávky (rozhodnuto 5. 10. 2026)
----------------------------------
+------------------------------
 O víkendech začíná část zápasů odpoledne nebo večer našeho času, zbytek
 v noci. Kdo chystá vstup na zápas v 19:00, musel by brankáře nočních zápasů
 hádat zhruba 12 hodin dopředu. ``--davka casne | nocni`` proto vezme jen

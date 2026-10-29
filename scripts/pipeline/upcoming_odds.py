@@ -1,4 +1,4 @@
-"""Kurzy na NADCHÁZEJÍCÍ zápasy — poslední neověřený článek řetězce (bod A1).
+"""Kurzy na NADCHÁZEJÍCÍ zápasy — jediný zdroj ceny, za kterou se sází.
 
 Zdroj: OddsPortal. **Rozhodnuto měřením 17. 9. 2026, ne preferencí:**
 

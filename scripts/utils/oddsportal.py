@@ -9,7 +9,7 @@ Prověřeno živě 4. 9. 2026 — a je dobře, že se to prověřilo, protože s
 OddsPortal mezitím přepsal a **scraper zapsaný v notebooku přestal fungovat**:
 
 =====================================  =====================================
-co bylo v `baseline_L2_production_…`   jak to je dnes
+co měl původní notebook                jak to je dnes
 =====================================  =====================================
 ``div[data-testid=                     ``data-testid`` na stránce **není
 "over-under-collapsed-row"]``          ani jednou** (0 výskytů v celém HTML);

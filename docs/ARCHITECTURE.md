@@ -592,8 +592,7 @@ a zařve, když v něm najde definici funkce, cyklus nebo větvení.
 | `L1_transformation_history` | 296 | 24 |
 | `v1_L2_production_prediction` | 419 | 16 |
 
-⚠️ Tréninkový notebook a `baseline_*` v seznamu nejsou — první je výzkum,
-druhé regresní kontrola staré cesty. Ani jeden není v produkci.
+⚠️ Tréninkový notebook v seznamu není — je to výzkum a v produkci neběží.
 
 ---
 

@@ -1,9 +1,9 @@
 """Fair odds, de-vigging, edge a výběrová pravidla value bets.
 
-Tenhle výpočet byl zkopírovaný v `baseline_L2_training_poisson_model`
-a `baseline_L2_production_prediction`. Musí být v obou identický — jinak
-backtest měří jiné sázky, než produkce doporučuje — a přitom nic neupozorní,
-když se rozejdou. Proto žije na jednom místě.
+Tenhle výpočet býval zkopírovaný v tréninkovém i produkčním notebooku.
+Trénink i produkce ho musí počítat identicky — jinak backtest měří jiné
+sázky, než produkce doporučuje — a přitom nic neupozorní, když se rozejdou.
+Proto žije na jednom místě a obojí ho volá odsud.
 
 **Trh je 60 minut.** Všechno tady se týká základní hrací doby bez prodloužení
 a nájezdů — viz `docs/ARCHITECTURE.md`, invariant č. 1. Vypořádání včetně

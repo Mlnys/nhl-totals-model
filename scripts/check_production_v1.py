@@ -56,9 +56,8 @@ from scripts.utils import evaluation as ev  # noqa: E402
 PROTOTYPY = PROJECT_ROOT / "scripts" / "prototypes"
 
 #: Notebooky denního běhu. Každý z nich musí být **tenký** — jen volat
-#: `scripts/pipeline/`, nic nepočítat. Tréninkový notebook a `baseline_*`
-#: v seznamu SCHVÁLNĚ nejsou: ten první je výzkum (trénuje a backtestuje),
-#: ty druhé jsou regresní kontrola staré cesty. Ani jeden není v produkci.
+#: `scripts/pipeline/`, nic nepočítat. Tréninkový notebook v seznamu SCHVÁLNĚ
+#: není: je to výzkum (trénuje a backtestuje) a v produkci neběží.
 PIPELINE_NOTEBOOKS = [
     "L0_Scrapping_list_of_games",
     "L0_moneypuck_data",
