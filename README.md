@@ -61,7 +61,7 @@ within what the backtest led to expect.
 flowchart LR
     subgraph SRC["Sources"]
         NHL["NHL API<br/>schedule, scores, goalies"]
-        MP["MoneyPuck<br/>xG, shot metrics"]
+        MP["MoneyPuck.com<br/>xG, shot metrics"]
         BX["BetExplorer<br/>historical odds"]
         OP["OddsPortal<br/>pre-match odds"]
     end
@@ -99,6 +99,26 @@ flowchart LR
 The full flow with every table, key and invariant is in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); every function is described in
 [`docs/API.md`](docs/API.md), which is generated from docstrings.
+
+## Data sources
+
+| source | what it provides | how it is obtained |
+|---|---|---|
+| [NHL API](https://api-web.nhle.com) | regular-season games, dates, scores, goalie boxscores | public JSON API |
+| [MoneyPuck.com](https://moneypuck.com) | advanced team stats per game — expected goals, Corsi, Fenwick, high-danger shots | the game-level data file offered for download on their data page, fetched only when it has changed |
+| [BetExplorer](https://www.betexplorer.com) | match ids and historical odds per bookmaker | public pages, within `robots.txt` |
+| [OddsPortal](https://www.oddsportal.com) | pre-match odds per bookmaker | headless browser, on game days only |
+| arena coordinates + [geopy](https://geopy.readthedocs.io) | travel distances between arenas | computed once |
+
+**Advanced statistics are provided by [MoneyPuck.com](https://moneypuck.com).**
+The repository itself contains no data from any source — only the code that
+downloads it.
+
+Each web source has a documented assessment: measured `robots.txt` of both
+odds sites, forbidden paths respected, delays, conditional downloads and
+safeguards against needless load — see [`docs/SCRAPING.md`](docs/SCRAPING.md).
+The low risk comes from volume and pace, not from being invisible, and the
+code does not pretend to be anyone else.
 
 ## Key parts of the project
 
@@ -247,16 +267,6 @@ locally.
 | [`scripts/prototypes/`](scripts/prototypes) | thin notebooks that only call the modules |
 | [`tests/`](tests) | unit tests |
 | [`docs/`](docs) | architecture, API reference (generated), method, scraping — in Czech |
-
-## Scraping
-
-Four of the sources are downloaded from the web. The project has a documented
-assessment for each: measured `robots.txt` of both commercial sources,
-forbidden paths respected, delays, conditional downloads and safeguards
-against needless load — see [`docs/SCRAPING.md`](docs/SCRAPING.md).
-
-⚠️ **The low risk comes from volume and pace, not from being invisible** — and
-the code does not pretend to be anyone else.
 
 ## Environment
 
