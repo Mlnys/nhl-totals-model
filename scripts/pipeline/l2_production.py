@@ -567,8 +567,9 @@ class DayRun:
           po zápasech to produkce nespočítá — pořadí uvnitř dne je artefakt)
         * **historie končí předchozím dnem** — zápasy hrané dnes dřív večer se
           nezapočítávají, i když jsou dohrané; backtest je taky nezapočítal
-        * **práh z minulé sezóny NEPOUŽÍVAT** — skórování se mezi sezónami posouvá,
-          takže by propustil řádově jiný podíl zápasů
+        * **práh z minulé sezóny NEPOUŽÍVAT** — skórování se mezi sezónami
+          posouvá, takže by propustil řádově jiný podíl zápasů, než s jakým
+          pravidlo počítá
 
         ⚠️ Předpoklad: L1 běžící sezóny je aktuální. Když zaostane, spočítá se
         práh z kratší historie — tiše a špatným směrem. Proto se vypisuje,
@@ -685,8 +686,9 @@ class DayRun:
         ne „práh je nula".
         """
         m = self.merged
-        na_lince = (m["goal_line"] == bt.VARIANT_A_LINE) & (m["bet_side"] == "under")
-        self.say(f"kandidátů na {bt.VARIANT_A_LINE} UNDER: {na_lince.sum()}")
+        na_lince = (m["goal_line"] == bt.VARIANT_A_LINE) & (m["bet_side"] == bt.VARIANT_A_SIDE)
+        self.say(f"kandidátů na {bt.VARIANT_A_LINE} {str(bt.VARIANT_A_SIDE).upper()}: "
+                 f"{na_lince.sum()}")
         self.say(f"z toho edge > {bt.MIN_EDGE}: "
                  f"{(na_lince & (m['best_edge'] > bt.MIN_EDGE)).sum()}")
         self.bets = bt.select_variant_a(m, game_key=["home_team", "away_team"])
@@ -704,9 +706,10 @@ class DayRun:
         p = self.merged[self.merged["goal_line"] == bt.VARIANT_A_LINE].copy()
         p["pod_prahem"] = p["lambda_total"] <= p["lam_thr"]
         p["edge_ok"] = p["best_edge"] > bt.MIN_EDGE
-        p["SÁZKA"] = p["pod_prahem"] & p["edge_ok"] & (p["bet_side"] == "under")
+        p["SÁZKA"] = p["pod_prahem"] & p["edge_ok"] & (p["bet_side"] == bt.VARIANT_A_SIDE)
         return p[["home_team", "away_team", "lambda_total", "lam_thr", "pod_prahem",
-                  "bet_side", "best_edge", "edge_ok", "real_book_under", "SÁZKA"]] \
+                  "bet_side", "best_edge", "edge_ok", f"real_book_{bt.VARIANT_A_SIDE}",
+                  "SÁZKA"]] \
             .sort_values("lambda_total")
 
     def ticket(self) -> pd.DataFrame:

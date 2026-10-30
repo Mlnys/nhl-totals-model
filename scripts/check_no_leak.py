@@ -22,6 +22,7 @@ Co se kontroluje
 `soubory`             není sledovaný soubor, který má být privátní?
 `cisla`               nejsou ve sledovaných souborech naměřené výsledky?
 `konstanty`           nejsou v kódu literály výběrového pravidla?
+`proza`               nejsou hodnoty pravidla v docstringu nebo komentáři?
 `cesty`               nejsou v kódu absolutní cesty z vývojářova stroje?
 `vystupy`             nemají notebooky uložené výstupy (data z databáze)?
 `soulad`              odpovídá `PRIVATNI` v `gen_api_docs.py` `.gitignore`?
@@ -38,6 +39,12 @@ kvantil nebo gólová linie se v kódu legitimně vyskytují na spoustě míst
 stovky falešných poplachů — a kontrola, která pořád svítí, je kontrola,
 na kterou se přestane koukat. Naměřená čísla jsou naopak nezaměnitelná:
 nikdo nenapíše výsledek ROI s desetinnou čárkou omylem.
+
+🔴 **Parametry pravidla proto hlídá `proza` podle KONTEXTU, ne podle čísla.**
+Samo číslo linie nebo kvantilu je všude; prozradí ho až věta, která ho
+spojí s tím, k čemu slouží („99% kvantil", „linie 9.5, OVER", „edge > 0,77").
+Do 29. 10. 2026 se hledalo jen přiřazení `NAZEV = hodnota` a takové věty
+v docstrinzích a komentářích notebooku prošly od prvního commitu.
 
 🔴 **V tomhle souboru nesmí být jediné skutečné číslo** — je ve `VYJIMKY`,
 takže na sebe sám nevidí. Vzory i self-test proto pracují se zjevně
@@ -237,12 +244,8 @@ def vzory_z_strategy() -> list[str]:
     Bez `strategy.yaml` se vrátí prázdno: v klonu bez privátní vrstvy není
     co hledat a nemá smysl to hlásit jako závadu.
     """
-    try:
-        from scripts.utils import config as cfg
-        if not cfg.has_strategy():
-            return []
-        pravidlo = cfg.get_strategy_value("pravidlo")
-    except Exception:  # noqa: BLE001 — chybějící konfigurace není závada
+    pravidlo = _pravidlo()
+    if not pravidlo:
         return []
 
     vzory = []
@@ -254,6 +257,109 @@ def vzory_z_strategy() -> list[str]:
         # `NECO = <hodnota>`, tedy tvar, kterým by se pravidlo zapeklo zpátky.
         vzory.append(rf"^[A-Z_]{{3,}}\s*(?::[^=]+)?=\s*{re.escape(str(hodnota))}\b")
     return vzory
+
+
+def _pravidlo() -> dict | None:
+    """Sekce `pravidlo` ze `strategy.yaml`, nebo None bez privátní vrstvy."""
+    try:
+        from scripts.utils import config as cfg
+        if not cfg.has_strategy():
+            return None
+        return cfg.get_strategy_value("pravidlo")
+    except Exception:  # noqa: BLE001 — chybějící konfigurace není závada
+        return None
+
+
+def _cislo(x) -> str:
+    """Číslo tak, jak se píše v textu: tečka i čárka, bez okolních číslic."""
+    s = f"{x:g}" if isinstance(x, float) else str(x)
+    return r"(?<![\d.,])" + re.escape(s).replace(r"\.", "[.,]") + r"(?![\d])"
+
+
+def vzory_prozy_ze_strategy() -> list[str]:
+    """Hodnoty pravidla ve větě, která prozradí, k čemu slouží.
+
+    Odvozují se ze `strategy.yaml` stejně jako `vzory_z_strategy()` — v tomhle
+    souboru tedy žádná skutečná hodnota není. Ukázky v komentářích jsou
+    smyšlené.
+
+    ⚠️ Mezi slovem „strana" a hodnotou nesmí být uvozovka: ``strana ==
+    "over"`` v obecném kódu, který obsluhuje obě strany, nic neprozrazuje.
+    """
+    p = _pravidlo()
+    if not p:
+        return []
+    q, line, edge, n, side = (p.get(k) for k in (
+        "lambda_quantile", "line", "min_edge", "lambda_min_history", "side"))
+
+    vzory = []
+    if q is not None:
+        pct = _cislo(round(q * 100, 6))
+        vzory += [
+            # „99% kvantil", „pod 99 % kvantilem"
+            rf"(?i){pct}\s*%\s*(?:kvantil|quantil|percentil)",
+            # „kvantil 0,99", „quantile = 0.99"
+            rf"(?i)(?:kvantil|quantil|percentil)\w*\W{{1,6}}(?:{_cislo(q)}|{pct}\s*%)",
+            # „propustil by 77 % místo 99 %"
+            rf"(?i)(?:místo|instead of)\s+{pct}\s*%",
+        ]
+    if line is not None:
+        vzory.append(  # „linie 9.5", „linie: jen 9.5", „NA LINCE 9.5"
+            rf"(?i)\b(?:linie|lince|linii|line|lines)\b[^\w\n]{{0,15}}"
+            rf"(?:jen\s+|only\s+)?{_cislo(line)}")
+    if side:
+        s = re.escape(side)
+        vzory += [
+            # „strana: jen OVER"
+            rf"(?i)\b(?:strana|side)\b[^\w\n\"']{{0,15}}(?:jen\s+|only\s+)?{s}\b",
+            rf"(?i)\bjen\s+{s}\b",
+            # „většina sázek je OVER"
+            rf"\b(?:je|jsou|is|are)\s+{re.escape(side.upper())}\b",
+        ]
+        if line is not None:
+            vzory += [  # „9.5, OVER", „OVER 9.5"
+                rf"(?i){_cislo(line)}[^\n]{{0,15}}\b{s}\b",
+                rf"(?i)\b{s}\b[^\n]{{0,15}}{_cislo(line)}",
+            ]
+    if edge is not None:
+        vzory.append(  # „edge > 0,77"
+            rf"(?i)edge\w*\s*(?:>|≥|>=|nad|above|over)\s*"
+            rf"(?:{_cislo(edge)}|{_cislo(round(edge * 100, 6))}\s*%)")
+    if n is not None:
+        vzory += [  # „min. 999 zápasů s λ"
+            rf"(?i)(?:min\.?|minim\w*|alespoň|aspoň|nejméně|at least)\s+"
+            rf"{_cislo(n)}\s+(?:\w+\s+)?(?:zápas|games)",
+            rf"(?i){_cislo(n)}\s+(?:odehraných\s+)?zápasů\s+(?:\w+\s+)?s\s+λ",
+        ]
+    return vzory
+
+
+def _ukazky_prozy() -> tuple[list[str], list[str]]:
+    """Věty pro self-test kontroly `proza`, složené za běhu ze `strategy.yaml`.
+
+    Vrací (úniky, které musí najít, čistý kód, který najít nesmí). Bez
+    `strategy.yaml` dvakrát prázdno — kontrola pak nemá co hledat.
+    """
+    p = _pravidlo()
+    if not p:
+        return [], []
+    q, line, edge, n, side = (p.get(k) for k in (
+        "lambda_quantile", "line", "min_edge", "lambda_min_history", "side"))
+    carka = lambda x: f"{x:g}".replace(".", ",")              # noqa: E731
+    uniky = [
+        f"Sází se pod {round(q * 100, 6):g}% kvantilem λ.",
+        f"8. krok 2: linie {line:g}, {side.upper()}, edge > {carka(edge)}",
+        f"linie {line:g} · {side.upper()} · λ ≤ práh",
+        f"#   strana:         jen {side.upper()}",
+        f"práh potřebuje min. {n} zápasů s λ",
+        f"propustil by řádově víc místo {round(q * 100, 6):g} %",
+    ]
+    ciste = [
+        f'na_lince = m["bet_side"] == "{side}"',
+        f'"model_prob": np.where(strana == "{side}",',
+        f"goal_lines: [{line - 1:g}, {line:g}, {line + 1:g}]",
+    ]
+    return uniky, ciste
 
 
 def kontrola_vystupy(soubory: list[Path]) -> list[str]:
@@ -343,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
         ("soubory", kontrola_soubory(soubory)),
         ("cisla", _hledej(soubory, ZAKAZANA_CISLA, "naměřený výsledek")),
         ("konstanty", _hledej(soubory, vzory_z_strategy(), "literál pravidla")),
+        ("proza", _hledej(soubory, vzory_prozy_ze_strategy(), "pravidlo v próze")),
         ("cesty", _hledej(soubory, ZAKAZANE_CESTY, "absolutní cesta")),
         ("vystupy", kontrola_vystupy(soubory)),
         ("soulad", kontrola_soulad()),
@@ -432,6 +539,32 @@ def _self_test() -> int:
             chyby += 1
         else:
             print("  ✅ běžný kód poplach nespouští")
+
+        # pravidlo v próze — ukázky se skládají za běhu ze strategy.yaml
+        uniky, ciste = _ukazky_prozy()
+        if not uniky:
+            print("  ⏭️  pravidlo v próze: bez strategy.yaml není co hledat")
+        vzory = vzory_prozy_ze_strategy()
+        for i, veta in enumerate(uniky):
+            p = Path(td) / f"proza_{i}.py"
+            p.write_text(veta, encoding="utf-8")
+            with _koren(Path(td)):
+                nalezeno = _hledej([p], vzory, "x")
+            if nalezeno:
+                print(f"  ✅ pravidlo v próze ({i + 1}/{len(uniky)}): nalezeno")
+            else:
+                print(f"  🔴 pravidlo v próze ({i + 1}/{len(uniky)}): NENALEZENO")
+                chyby += 1
+        if ciste:
+            p = Path(td) / "proza_cisty.py"
+            p.write_text("\n".join(ciste), encoding="utf-8")
+            with _koren(Path(td)):
+                falesne = _hledej([p], vzory, "x")
+            if falesne:
+                print(f"  🔴 pravidlo v próze: falešný poplach na běžném kódu: {falesne}")
+                chyby += 1
+            else:
+                print("  ✅ pravidlo v próze: běžný kód poplach nespouští")
 
     print(f"\n{'🔴 self-test SELHAL' if chyby else '✅ self-test prošel'}")
     return 1 if chyby else 0

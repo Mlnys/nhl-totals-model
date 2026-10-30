@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -1000,8 +1000,9 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >   po zápasech to produkce nespočítá — pořadí uvnitř dne je artefakt)
 > * **historie končí předchozím dnem** — zápasy hrané dnes dřív večer se
 >   nezapočítávají, i když jsou dohrané; backtest je taky nezapočítal
-> * **práh z minulé sezóny NEPOUŽÍVAT** — skórování se mezi sezónami posouvá,
->   takže by propustil řádově jiný podíl zápasů
+> * **práh z minulé sezóny NEPOUŽÍVAT** — skórování se mezi sezónami
+>   posouvá, takže by propustil řádově jiný podíl zápasů, než s jakým
+>   pravidlo počítá
 >
 > ⚠️ Předpoklad: L1 běžící sezóny je aktuální. Když zaostane, spočítá se
 > práh z kratší historie — tiše a špatným směrem. Proto se vypisuje,
@@ -4235,6 +4236,7 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > `soubory`             není sledovaný soubor, který má být privátní?
 > `cisla`               nejsou ve sledovaných souborech naměřené výsledky?
 > `konstanty`           nejsou v kódu literály výběrového pravidla?
+> `proza`               nejsou hodnoty pravidla v docstringu nebo komentáři?
 > `cesty`               nejsou v kódu absolutní cesty z vývojářova stroje?
 > `vystupy`             nemají notebooky uložené výstupy (data z databáze)?
 > `soulad`              odpovídá `PRIVATNI` v `gen_api_docs.py` `.gitignore`?
@@ -4251,6 +4253,12 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > stovky falešných poplachů — a kontrola, která pořád svítí, je kontrola,
 > na kterou se přestane koukat. Naměřená čísla jsou naopak nezaměnitelná:
 > nikdo nenapíše výsledek ROI s desetinnou čárkou omylem.
+>
+> 🔴 **Parametry pravidla proto hlídá `proza` podle KONTEXTU, ne podle čísla.**
+> Samo číslo linie nebo kvantilu je všude; prozradí ho až věta, která ho
+> spojí s tím, k čemu slouží („99% kvantil", „linie 9.5, OVER", „edge > 0,77").
+> Do 29. 10. 2026 se hledalo jen přiřazení `NAZEV = hodnota` a takové věty
+> v docstrinzích a komentářích notebooku prošly od prvního commitu.
 >
 > 🔴 **V tomhle souboru nesmí být jediné skutečné číslo** — je ve `VYJIMKY`,
 > takže na sebe sám nevidí. Vzory i self-test proto pracují se zjevně
@@ -4322,6 +4330,32 @@ Rozsah: **35 modulů, 322 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > Bez `strategy.yaml` se vrátí prázdno: v klonu bez privátní vrstvy není
 > co hledat a nemá smysl to hlásit jako závadu.
+
+#### `_pravidlo() -> dict | None` *(soukromá)*
+
+> Sekce `pravidlo` ze `strategy.yaml`, nebo None bez privátní vrstvy.
+
+#### `_cislo(x) -> str` *(soukromá)*
+
+> Číslo tak, jak se píše v textu: tečka i čárka, bez okolních číslic.
+
+#### `vzory_prozy_ze_strategy() -> list[str]`
+
+> Hodnoty pravidla ve větě, která prozradí, k čemu slouží.
+>
+> Odvozují se ze `strategy.yaml` stejně jako `vzory_z_strategy()` — v tomhle
+> souboru tedy žádná skutečná hodnota není. Ukázky v komentářích jsou
+> smyšlené.
+>
+> ⚠️ Mezi slovem „strana" a hodnotou nesmí být uvozovka: ``strana ==
+> "over"`` v obecném kódu, který obsluhuje obě strany, nic neprozrazuje.
+
+#### `_ukazky_prozy() -> tuple[list[str], list[str]]` *(soukromá)*
+
+> Věty pro self-test kontroly `proza`, složené za běhu ze `strategy.yaml`.
+>
+> Vrací (úniky, které musí najít, čistý kód, který najít nesmí). Bez
+> `strategy.yaml` dvakrát prázdno — kontrola pak nemá co hledat.
 
 #### `kontrola_vystupy(soubory: list[Path]) -> list[str]`
 
