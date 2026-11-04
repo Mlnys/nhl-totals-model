@@ -36,3 +36,43 @@ def test_necitelna_hlavicka_nezdedi_cizi_datum():
 
 def test_text_ktery_neni_hlavicka():
     assert op._date_header("Boston Bruins - Toronto Maple Leafs") == (False, None)
+
+
+# ── Sekce „Betting Exchanges" (nález 3. 11. 2026) ───────────────────────────
+# OddsPortal přeřadil české sázkovky do sekce, která se objeví jen pod
+# rozbalenou linií a sama linii nenese. Vstupy vymyšlené, tvar podle stránky.
+
+class _Stranka:
+    def __init__(self, html):
+        self.page_source = html
+
+
+_RADEK = ("<div><div>{kdo}</div><div>claim bonus</div><div>{strana}</div>"
+          "<div>{o}</div><div>(0)</div><div>{u}</div><div>95.3%</div></div>")
+
+
+def _burza(linie="+4.5", sekci=1, lay=False):
+    radky = _RADEK.format(kdo="Chance.cz", strana="Back", o="1.33", u="3.36")
+    if lay:
+        radky += _RADEK.format(kdo="Burza", strana="Lay", o="1.40", u="3.20")
+    sekce = f"<section><h2>Betting Exchanges</h2>{radky}</section>" * sekci
+    return _Stranka(f"<table><tr><td><span>Over/Under {linie}</span></td></tr></table>{sekce}")
+
+
+def test_burza_pod_ctenou_linii_da_kurz_back():
+    assert op._read_exchange_books(_burza(), "+4.5") == [
+        {"bookmaker": "Chance.cz", "over_odds": 1.33, "under_odds": 3.36}]
+
+
+def test_burza_pod_jinou_linii_se_necte():
+    assert op._read_exchange_books(_burza(linie="+5.5"), "+4.5") == []
+
+
+def test_dve_sekce_burzy_se_nectou():
+    """Linie v řádku není — u dvou sekcí by nešlo říct, ke které patří."""
+    assert op._read_exchange_books(_burza(sekci=2), "+4.5") == []
+
+
+def test_strana_lay_do_kurzu_nepatri():
+    knihy = op._read_exchange_books(_burza(lay=True), "+4.5")
+    assert [k["bookmaker"] for k in knihy] == ["Chance.cz"]

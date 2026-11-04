@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import date, timedelta
 from typing import Iterable
 
 import numpy as np
@@ -668,11 +669,18 @@ def nhl_id_mapping(engine, season: str | None = None, *,
 #: Endpoint, na který se stránka zápasu ptá na kurzy Over/Under.
 _ODDS_URL = BASE_URL + "/match-odds-old/{match_id}/1/ou/1/en/"
 
+#: Tentýž endpoint pro **nadcházející** zápas. Stránka zápasu volá
+#: ``match_init_old('<id>', 0, …)`` místo ``1`` u odehraného; druhý segment
+#: URL je ten parametr. Odpovídá ``cache-control: max-age=60`` (archiv 600).
+_ODDS_URL_UPCOMING = BASE_URL + "/match-odds-old/{match_id}/0/ou/1/en/"
+
 
 def fetch_bookmaker_odds(
     match_id: str,
     tries: int | None = None,
     goal_lines: Iterable[float] | None = None,
+    *,
+    upcoming: bool = False,
 ) -> list[dict] | None:
     """Kurzy O/U jednoho zápasu, řádek na (linii, sázkovku).
 
@@ -685,6 +693,16 @@ def fetch_bookmaker_odds(
     posílá všechny linie od 1.5 do 12.5 jedním dotazem a filtr se uplatní až
     tady; šetří to místo v databázi. Výchozí je ``scrape.goal_lines``
     z `config.yaml`. Explicitně předané prázdno znamená „ber všechny linie“.
+
+    ``upcoming=True`` čte kurzy **nadcházejícího** zápasu (záloha OddsPortalu,
+    `scripts.pipeline.upcoming_odds`). Tabulka má tentýž tvar jako archiv.
+    Trh 60 minut ověřen 4. 11. 2026 souběhem s OddsPortalem (scope Full Time)
+    na 4 zápasech: Betano, Chance a Tipsport 72/72 kombinací (zápas × linie
+    × sázkovka) na setinu stejně, **i na sudých liniích (4.5, 8.5 …)**, kde se
+    trh včetně prodloužení liší o desetiny až celé jednotky kurzu; iFortuna
+    14/24 s rozdíly ±0,01–0,2 na lichých i sudých = pohyb kurzu za 13 minut
+    mezi staženími. Stránka trh nepojmenuje, takže se to ověřit při každém
+    stažení nedá — hlídá jen `bt.mixed_market_check()`.
     """
     if goal_lines is None:
         goal_lines = get_setting("scrape.goal_lines")
@@ -692,10 +710,11 @@ def fetch_bookmaker_odds(
     if tries is None:
         tries = get_setting("scrape.tries")
 
+    url = (_ODDS_URL_UPCOMING if upcoming else _ODDS_URL).format(match_id=match_id)
     for attempt in range(tries):
         try:
             resp = requests.get(
-                _ODDS_URL.format(match_id=match_id),
+                url,
                 headers={"User-Agent": USER_AGENT, "X-Requested-With": "XMLHttpRequest"},
                 timeout=30,
             )
@@ -765,6 +784,162 @@ def scrape_bookmaker_odds(
 
     columns = ["betexplorer_match_id", "bookmaker", "goal_line", "over", "under"]
     return pd.DataFrame(rows, columns=columns), failed
+
+
+# ---------------------------------------------------------------------------
+# Nadcházející zápasy — ZÁLOHA kurzů OddsPortalu (rozhodnuto 4. 11. 2026)
+#
+# Hlavním zdrojem kurzů na nadcházející zápasy zůstává OddsPortal. BetExplorer
+# se ptá jen na zápasy, ke kterým OddsPortal nic nestáhl
+# (`scripts.pipeline.upcoming_odds.scrape`). Zátěž: výpis ligy 1 dotaz + kurzy
+# 1 dotaz na zápas; poslední den v měsíci navíc sitemapa a stránka domácího
+# týmu za každý zápas, který ve výpisu chybí. Všechno čisté cesty bez query
+# parametru — `robots.txt` zakazuje jen vzory s ``?``.
+#
+# Do 4. 11. 2026 platil závěr ze 17. 9. „pre-match kurzy BetExplorer nemá
+# vůbec". Byl to přípravný zápas tři dny dopředu, kdy kurzy ještě nebyly
+# vypsané; v sezóně je mají zápasy ~16 h dopředu (~40 h ještě ne).
+# ---------------------------------------------------------------------------
+
+#: Výpis nadcházejících zápasů ligy. Server-rendered; ukazuje základní část
+#: a **aktuální kalendářní měsíc** v zóně stránky. Jiný měsíc jen přes
+#: ``?month=``, který `robots.txt` zakazuje — proto `fetch_team_fixtures()`.
+_FIXTURES_URL = BASE_URL + "/hockey/usa/nhl/fixtures/"
+
+#: Nadcházející zápasy jednoho týmu: plné datum s rokem, přes přelom měsíce.
+_TEAM_FIXTURES_URL = BASE_URL + "/hockey/team/{slug}/{team_id}/fixtures/"
+
+#: Zóna, ve které BetExplorer bez přihlášení píše data a časy: pevně UTC+1
+#: (ne Europe/Prague — v létě se neposouvá). Proti ní se čte „Today“.
+PAGE_TZ = "Etc/GMT-1"
+
+#: ``Today 23:00`` | ``Tomorrow 01:30`` | ``06.11. 01:00`` | ``06.11.2026 01:00``
+_FIXTURE_DT_RE = re.compile(
+    r"^(?:(Today|Tomorrow)|(\d{1,2})\.(\d{1,2})\.(\d{4})?)\s*(\d{1,2}:\d{2})$"
+)
+
+FIXTURE_COLUMNS = ["betexplorer_match_id", "home_team", "away_team",
+                   "date_page", "time_page"]
+
+
+def page_today() -> date:
+    """Dnešní datum v zóně stránky (`PAGE_TZ`)."""
+    return pd.Timestamp.now(tz=PAGE_TZ).date()
+
+
+def fixture_datetime(text: str, today: date) -> tuple[date, str] | None:
+    """Datum a čas zápasu z výpisu → ``(datum, "HH:MM")``; nečitelné → ``None``.
+
+    Datum bez roku (``"02.01. 01:00"``) dostane rok, se kterým leží nejblíž
+    ``today`` — jinak by na Silvestra vyšlo o rok zpátky (stejné pravidlo
+    jako `oddsportal._date_header`). ``today`` je den v zóně stránky.
+    """
+    m = _FIXTURE_DT_RE.match(" ".join(str(text).split()))
+    if not m:
+        return None
+    rel, day, month, year, hhmm = m.groups()
+    if rel:
+        return today + timedelta(days=1 if rel == "Tomorrow" else 0), hhmm
+    years = [int(year)] if year else [today.year - 1, today.year, today.year + 1]
+    candidates = []
+    for y in years:
+        try:
+            candidates.append(date(y, int(month), int(day)))
+        except ValueError:
+            pass
+    if not candidates:
+        return None
+    return min(candidates, key=lambda d: abs((d - today).days)), hhmm
+
+
+def parse_fixtures(html: str, today: date | None = None) -> pd.DataFrame:
+    """Výpis ``/hockey/usa/nhl/fixtures/`` (HTML) → nadcházející zápasy. Bez sítě.
+
+    Čas stojí jen v prvním řádku skupiny zápasů se stejným začátkem, další
+    řádky ho dědí. Nečitelný čas se **nedědí**: zápasy pod ním dostanou
+    ``date_page`` = ``None`` a viditelně se nespárují, místo aby tiše převzaly
+    datum předchozí skupiny.
+    """
+    today = today or page_today()
+    rows, current = [], None
+    for tr in BeautifulSoup(html, "html.parser").select("table.table-main tr"):
+        link = tr.select_one("a.in-match")
+        if link is None:
+            continue
+        cell = tr.select_one("td.table-main__datetime")
+        when = cell.get_text(" ", strip=True) if cell else ""
+        if when:
+            current = fixture_datetime(when, today)
+        teams = [s.get_text(strip=True) for s in link.select("span")]
+        match_id = match_id_from_url(link.get("href", ""))
+        if len(teams) < 2 or match_id is None:
+            continue
+        rows.append({
+            "betexplorer_match_id": match_id,
+            "home_team": teams[0],
+            "away_team": teams[1],
+            "date_page": current[0] if current else None,
+            "time_page": current[1] if current else None,
+        })
+    return pd.DataFrame(rows, columns=FIXTURE_COLUMNS)
+
+
+def fetch_fixtures() -> pd.DataFrame:
+    """Nadcházející zápasy ligy z čisté cesty ``/hockey/usa/nhl/fixtures/`` — 1 dotaz."""
+    return parse_fixtures(_get(_FIXTURES_URL))
+
+
+def parse_team_fixtures(html: str, today: date | None = None) -> pd.DataFrame:
+    """Stránka ``/hockey/team/{slug}/{team_id}/fixtures/`` (HTML) → zápasy. Bez sítě.
+
+    Datum je plné, s rokem (``"01.12.2026 01:00"``), a výpis sahá přes přelom
+    měsíce. Pořadí buněk je domácí, hosté (tým sám je v ``<strong>``, soupeř
+    v odkazu). Odkaz na zápas se hledá podle tvaru URL, ne podle pořadí —
+    prvním odkazem v řádku bývá soupeř.
+    """
+    today = today or page_today()
+    rows = []
+    for tr in BeautifulSoup(html, "html.parser").select("table.table-main tr"):
+        cells = tr.find_all("td")
+        if len(cells) < 4:
+            continue
+        m = next((mm for mm in (_TEAM_MATCH_RE.match(a["href"])
+                                for a in tr.select("a[href]")) if mm), None)
+        if m is None:
+            continue
+        when = fixture_datetime(cells[-1].get_text(" ", strip=True), today)
+        rows.append({
+            "betexplorer_match_id": m.group(2),
+            "home_team": cells[1].get_text(" ", strip=True),
+            "away_team": cells[2].get_text(" ", strip=True),
+            "date_page": when[0] if when else None,
+            "time_page": when[1] if when else None,
+        })
+    return pd.DataFrame(rows, columns=FIXTURE_COLUMNS)
+
+
+def fetch_team_fixtures(teams: Iterable[str], delay_s: float = 0.7) -> pd.DataFrame:
+    """Nadcházející zápasy vyjmenovaných týmů (plné názvy) ze stránek týmů.
+
+    Záchrana pro zápasy, které výpis ligy nemá — **poslední den v měsíci**
+    v něm chybí noční zápasy, protože v zóně stránky už patří do dalšího
+    měsíce (30. 11. 2026: 1 zápas ze 6). Dotazy: sitemapa + jeden na tým
+    (+ 1–2, kdyby šlo o dvojznačné Toronto, viz `nhl_team_pages`).
+    """
+    name_to_abbr = {name: abbr for abbr, name in TEAM_MAP.items()}
+    abbrs = sorted({name_to_abbr[t] for t in teams if t in name_to_abbr})
+    if not abbrs:
+        return pd.DataFrame(columns=FIXTURE_COLUMNS)
+    pages = nhl_team_pages(abbrs)
+    frames = []
+    for i, row in enumerate(pages.itertuples()):
+        if i:
+            time.sleep(delay_s)
+        frames.append(parse_team_fixtures(
+            _get(_TEAM_FIXTURES_URL.format(slug=row.slug, team_id=row.team_id))))
+    return (pd.concat(frames, ignore_index=True)
+            .drop_duplicates("betexplorer_match_id")
+            .reset_index(drop=True))
 
 
 def matches_to_scrape(

@@ -27,9 +27,9 @@ doporučenou sázku, kterou při některém z dalších běhů sám vyhodnotí.
 flowchart TB
     subgraph SRC["🌐 Externí zdroje"]
         NHL["NHL API<br/>api-web.nhle.com<br/>rozpis, skóre, boxscore"]
-        BX["BetExplorer<br/>čistá cesta /results/<br/>+ /match-odds-old/"]
+        BX["BetExplorer<br/>čistá cesta /results/<br/>+ /match-odds-old/<br/>+ záloha předzápasových kurzů"]
         MP["MoneyPuck<br/>all_teams.csv, 126 MB<br/>podmíněné stažení"]
-        OP["OddsPortal<br/>Selenium, jediný zdroj<br/>předzápasových kurzů"]
+        OP["OddsPortal<br/>Selenium, hlavní zdroj<br/>předzápasových kurzů"]
         GEO["data/teams.csv<br/>+ geopy"]
     end
 
@@ -71,6 +71,7 @@ flowchart TB
     NHL --> GT
     BX --> BCB
     OP --> OU
+    BX -.->|"záloha: zápasy<br/>bez kurzů z OddsPortalu"| OU
     NHL -.->|"hrací den je<br/>autorita"| OU
     GEO --> DIST
     ENV -.-> L0
@@ -124,12 +125,30 @@ flowchart TB
 | **BetExplorer** `/results/` | `betexplorer_match_id` — primární klíč `l0.game_list` | denně, **1 dotaz** (po přelomu měsíce + stránky dotčených týmů) | 🔴 **v běžící sezóně jen aktuální kalendářní měsíc**; zbytek ze stránek týmů | `utils/betexplorer.py` |
 | **BetExplorer** `/match-odds-old/` | historické kurzy po sázkovkách | ⚠️ **čtvrtletně**, ne denně | archiv bez omezení | `utils/betexplorer.py` |
 | **MoneyPuck** | pokročilé statistiky (xG, corsi, high-danger) | denně, podmíněně (304 / 0 B) | celá historie od 2008/09 | `utils/moneypuck.py` |
-| **OddsPortal** | 🔴 **kurzy na nadcházející zápasy** | v den sázení | ❌ **nikdy** | `utils/oddsportal.py` |
+| **OddsPortal** | 🔴 **kurzy na nadcházející zápasy** — hlavní zdroj | v den sázení | ❌ **nikdy** | `utils/oddsportal.py` |
+| **BetExplorer** `/fixtures/` + `/match-odds-old/{id}/0/` | kurzy na nadcházející zápasy — **záloha** jen pro zápasy, ke kterým OddsPortal nic nestáhl | v den sázení, jen při výpadku | ❌ **nikdy** | `utils/betexplorer.py`, `pipeline/upcoming_odds.py` |
 | **teams.csv + geopy** | vzdálenosti mezi arénami | jednorázově | — | notebook `L0_distance` |
 
-🔴 **Záloha zdroje předzápasových kurzů NEEXISTUJE.** BetExplorer u zápasu za
-tři dny nemá vypsané žádné kurzy — ani 1X2. Když OddsPortal vypadne, ten den
-se nesází. Je to vlastnost, ne porucha.
+🟡 **Záloha předzápasových kurzů: BetExplorer** (od 4. 11. 2026, po výpadku
+OddsPortalu 3. 11.). `upcoming_odds.scrape()` nejdřív stahuje z OddsPortalu;
+zápasy, ke kterým nestáhl nic (i když spadl celý), a které ještě nezačaly,
+dohledá na BetExploreru — výpis ligy 1 dotaz + 1 dotaz na zápas, bez
+prohlížeče. Výpis ligy ukazuje jen aktuální kalendářní měsíc, takže noční
+zápasy posledního dne v měsíci se hledají na stránkách domácích týmů. Kurzy
+nadcházejícího zápasu dává tentýž endpoint jako archiv pro backtest, jen
+s druhým segmentem `0` místo `1`; vypsané jsou zhruba den dopředu.
+
+* **Zdroje se v rámci zápasu nemíchají.** Řádky nesou `source`
+  (`oddsportal` / `betexplorer`), každý zápas má kurzy z jednoho zdroje
+  a `upcoming_odds.load()` u zápasu ze dvou běhů nechá jen novější zdroj —
+  jinak by `bt.best_odds()` bral maximum přes dva weby a dva okamžiky.
+* ⚠️ **Trh 60 minut se u zálohy při stažení neověřuje** — stránka ho
+  nepojmenuje (OddsPortal ano, `op.ScopeError`). Ověřen byl souběhem obou
+  zdrojů na týchž zápasech: kurzy tří sázkovek shodné na setinu i na sudých
+  liniích, kde se trh včetně prodloužení liší nejvíc. Při stažení zbývá
+  `guard()` (`bt.mixed_market_check`).
+* Vypíná se `oddsportal.zaloha_betexplorer` v `config.yaml`. Když vypadnou
+  oba zdroje, ten den se nesází.
 
 ⚠️ **`betexplorer_match_id` jako jediné nejde dohnat odkudkoli.** Výsledková
 stránka v běžící sezóně ukazuje jen aktuální kalendářní měsíc. Zápasy, které
@@ -141,7 +160,8 @@ nedohledá, zastaví `DayRun.check_history()` — ten den se nesází.
 🔴 **BetExplorer je zároveň jediný bod selhání přípravy.** `l0.game_list` nese
 jeho klíč a stojí na ní L1 i predikce, takže když je jeho web mimo provoz,
 historie se nedoplní a sázet se nedá — přestože skóre zná i NHL API.
-Kurzy na budoucí zápasy (OddsPortal) se stahují nezávisle a uloží se i tak.
+Kurzy na budoucí zápasy (OddsPortal) se stahují nezávisle a uloží se i tak;
+záloha kurzů z BetExploreru by ale při jeho výpadku padla spolu s přípravou.
 
 ### Ruční vstupy — co člověk musí dodat
 
@@ -401,6 +421,9 @@ sequenceDiagram
     note over U,W: KROK kurzy — první, protože nevratný
     U->>M: python main.py --only kurzy
     M->>W: OddsPortal · kurzy zápasů hracího dne
+    opt zápasy bez kurzů z OddsPortalu (záloha)
+    M->>W: BetExplorer · výpis ligy + kurzy těch zápasů
+    end
     M->>DB: l0.odds_upcoming (append-only) + snímek na disk
     end
 

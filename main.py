@@ -132,6 +132,11 @@ def krok_kurzy(davka: str | None = None) -> None:
     ani jednoho.** Do 10. 10. 2026 skončil ✅ i ve chvíli, kdy OddsPortal
     nevypisoval nic, a tiché „nabízí 0 zápasů" vypadalo jako úspěch.
     Chybí-li kurzy jen u části zápasů (např. už začaly), zůstává u varování.
+
+    Od 4. 11. 2026 zápasy, ke kterým OddsPortal nic nestáhl (i když spadl
+    celý), a které ještě nezačaly, dohledá **záloha z BetExploreru**
+    (`uo.scrape`, vypínač ``oddsportal.zaloha_betexplorer``). Krok tedy selže
+    jen tehdy, když nedodá kurzy ani jeden ze zdrojů.
     """
     from scripts.pipeline import upcoming_odds as uo
     day = uo.next_game_day()

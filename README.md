@@ -62,7 +62,7 @@ flowchart LR
     subgraph SRC["Sources"]
         NHL["NHL API<br/>schedule, scores, goalies"]
         MP["MoneyPuck.com<br/>xG, shot metrics"]
-        BX["BetExplorer<br/>historical odds"]
+        BX["BetExplorer<br/>historical odds,<br/>fallback pre-match odds"]
         OP["OddsPortal<br/>pre-match odds"]
     end
 
@@ -106,8 +106,8 @@ The full flow with every table, key and invariant is in
 |---|---|---|
 | [NHL API](https://api-web.nhle.com) | regular-season games, dates, scores, goalie boxscores | public JSON API |
 | [MoneyPuck.com](https://moneypuck.com) | advanced team stats per game — expected goals, Corsi, Fenwick, high-danger shots | the game-level data file offered for download on their data page, fetched only when it has changed |
-| [BetExplorer](https://www.betexplorer.com) | match ids and historical odds per bookmaker | public pages, within `robots.txt` |
-| [OddsPortal](https://www.oddsportal.com) | pre-match odds per bookmaker | headless browser, on game days only |
+| [BetExplorer](https://www.betexplorer.com) | match ids, historical odds per bookmaker, and a fallback for pre-match odds | public pages, within `robots.txt` |
+| [OddsPortal](https://www.oddsportal.com) | pre-match odds per bookmaker (primary source) | headless browser, on game days only |
 | arena coordinates + [geopy](https://geopy.readthedocs.io) | travel distances between arenas | computed once |
 
 **Advanced statistics are provided by [MoneyPuck.com](https://moneypuck.com).**

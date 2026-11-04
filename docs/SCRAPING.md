@@ -11,7 +11,7 @@ nedává smysl — každý zdroj má jiný profil a jiná pravidla.
 |---|---|---|---|
 | **NHL API** | oficiální veřejné API, bez `robots.txt` | `requests` / `nhl-api-py` | 1–4 dotazy |
 | **MoneyPuck** | veřejný CSV export | `requests`, **podmíněně** | 1 dotaz, obvykle 0 bajtů |
-| **BetExplorer** | komerční web | `requests` + bs4, **jen čisté cesty** | 1 dotaz |
+| **BetExplorer** | komerční web | `requests` + bs4, **jen čisté cesty** | 1 dotaz (+ 1 + N jako záloha kurzů, jen při výpadku OddsPortalu) |
 | **OddsPortal** | komerční web (SPA) | headless prohlížeč | ⚠️ řádově tisíce podřízených dotazů |
 | brankáři | ruční konsenzus z veřejných stránek | — | 0 |
 
@@ -144,6 +144,20 @@ Krok kurzů uloží přesnou kopii posledního stažení. Fáze sázek ji použi
 je-li z téhož hracího dne, pokrývá všechny zápasy a není starší než nastavený
 limit — jinak by se pár minut po prvním stažení načetly tytéž stránky znovu
 a přinesly tytéž kurzy.
+
+### Záloha kurzů jen tam, kde hlavní zdroj nic nedal
+
+Kurzy na nadcházející zápasy má i BetExplorer, a to levněji: výpis ligy
+(1 dotaz) a kurzy zápasu (1 dotaz, za CDN s `max-age=60`), bez prohlížeče.
+Hlavním zdrojem přesto zůstává OddsPortal — rozhodnuto záměrně, aby se zátěž
+rozložila a BetExplorer nenesl i předzápasové kurzy, když už nese výsledky
+a historické kurzy. BetExplorer se ptá **jen na zápasy, ke kterým OddsPortal
+nic nestáhl**, a jen na ty, které ještě nezačaly.
+
+Všechny cesty zálohy jsou čisté. Výpis ligy ukazuje jen aktuální kalendářní
+měsíc; jiný měsíc nabízí stránka jen přes zakázaný `?month=`. Noční zápasy
+posledního dne v měsíci (v zóně stránky už patří do dalšího) se proto hledají
+na stránkách jejich domácích týmů — stejně jako výsledky po přelomu měsíce.
 
 ### Výpadek zdroje se nepolluje
 

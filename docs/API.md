@@ -5,7 +5,7 @@ Zdrojem pravdy je docstring vedle funkce; doplň ho tam a pusť
 `python scripts/gen_api_docs.py`. Aktuálnost hlídá
 `python scripts/check_all.py` (kontrola `dokumentace`).
 
-Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
+Rozsah: **35 modulů, 338 funkcí a metod**. Architekturu a tok dat popisuje [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -184,6 +184,11 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > ani jednoho.** Do 10. 10. 2026 skončil ✅ i ve chvíli, kdy OddsPortal
 > nevypisoval nic, a tiché „nabízí 0 zápasů" vypadalo jako úspěch.
 > Chybí-li kurzy jen u části zápasů (např. už začaly), zůstává u varování.
+>
+> Od 4. 11. 2026 zápasy, ke kterým OddsPortal nic nestáhl (i když spadl
+> celý), a které ještě nezačaly, dohledá **záloha z BetExploreru**
+> (`uo.scrape`, vypínač ``oddsportal.zaloha_betexplorer``). Krok tedy selže
+> jen tehdy, když nedodá kurzy ani jeden ze zdrojů.
 
 #### `krok_l1() -> None`
 
@@ -1416,21 +1421,28 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 
 > Kurzy na NADCHÁZEJÍCÍ zápasy — jediný zdroj ceny, za kterou se sází.
 >
-> Zdroj: OddsPortal. **Rozhodnuto měřením 17. 9. 2026, ne preferencí:**
+> Hlavní zdroj: OddsPortal. Záloha: BetExplorer, jen pro zápasy, ke kterým
+> OddsPortal nic nestáhl.
 >
 > ===============  ==========================================================
-> BetExplorer      🔴 **vyřazen.** U zápasu za 3 dny nemá vypsané žádné kurzy
->                  — ani O/U, ani 1X2, ani handicap. ``/match-odds-old/``
->                  je archivní endpoint, plní se až po zápase. Výpis
->                  ``/fixtures/`` navíc sahá jen ~10 dní dopředu a obsahoval
->                  pouze přípravu.
-> OddsPortal       ✅ kurzy na otevírací zápas sezóny byly vypsané **12 dní
->                  dopředu**, linie 3.5–8.5, tři české sázkovky. Výpis ligy
->                  dal 30 zápasů (29. 9. – 9. 10.) a přípravu neobsahoval.
+> OddsPortal       ✅ **hlavní** (17. 9. 2026): kurzy na otevírací zápas
+>                  sezóny vypsané **12 dní dopředu**, linie 3.5–8.5. Trh
+>                  60 minut se ověřuje při každém stažení textem podzáložky
+>                  (`op.ScopeError`). Zátěž ~114 dotazů na zápas, prohlížeč.
+> BetExplorer      🟡 **záloha** (4. 11. 2026, po výpadku OddsPortalu 3. 11.):
+>                  ``/match-odds-old/{id}/0/ou/`` — tentýž endpoint jako
+>                  archiv kurzů pro backtest. Kurzy ~16 h před zápasem ano,
+>                  ~40 h ještě ne. Trh 60 minut ověřen souběhem 4. 11.
+>                  (72/72 kombinací i na sudých liniích), stránka ho ale
+>                  nepojmenuje — při stažení ho hlídá jen `guard()`. Zátěž
+>                  1 + N dotazů, bez prohlížeče.
 > ===============  ==========================================================
 >
-> Záloha, se kterou plán počítal, tedy neexistuje. Když OddsPortal vypadne,
-> nemá se čím nahradit a ten den se nesází.
+> Závěr ze 17. 9. 2026 „BetExplorer pre-match kurzy nemá vůbec" byl omyl:
+> měřil se přípravný zápas tři dny dopředu, kdy kurzy ještě nebyly vypsané.
+>
+> Zdroje se **nemíchají v rámci zápasu**: každý zápas má kurzy z jednoho zdroje
+> (sloupec ``source``), takže `bt.best_odds()` nepočítá maximum přes dva weby.
 >
 > Proč se stahuje po sázkovkách
 > -----------------------------
@@ -1469,7 +1481,9 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `SNIMEK_PATH` | `PROJECT_ROOT / 'data' / 'odds_upcoming_snimek.json'` |
 | `GAME_KEY` | `['home_team', 'away_team']` |
 | `_BEST_COLUMNS` | `GAME_KEY + ['goal_line', 'over', 'under', 'over_book', 'under_book', 'n_books']` |
-| `_EMPTY` | `['event_id', 'nhl_game_id', 'goal_line', 'bookmaker', 'over', 'under', *GAME_KEY, 'game_date']` |
+| `_EMPTY` | `['event_id', 'nhl_game_id', 'goal_line', 'bookmaker', 'over', 'under', *GAME_KEY, 'game_date', 'source']` |
+| `SOURCE_OP` | `'oddsportal'` |
+| `SOURCE_BX` | `'betexplorer'` |
 
 #### `_say(msg: str, quiet: bool = False) -> None` *(soukromá)*
 
@@ -1505,8 +1519,38 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > (dvojice týmů, posun data 0 nebo +1). Tím se obejde rozpad hracího dne
 > přes půlnoc a zároveň se ví, na které zápasy dne kurzy chybí.
 >
-> :returns: dlouhý tvar — řádek na (zápas, linii, sázkovku). Prázdný rámec
->     je **platná odpověď** (kurzy ještě nejsou vypsané), ne chyba.
+> Zápasy, ke kterým OddsPortal nic nestáhl — i když spadl celý —, dohledá
+> **záloha z BetExploreru** (:func:`zapasy_pro_zalohu`, :func:`scrape_betexplorer`;
+> vypínač ``oddsportal.zaloha_betexplorer``). Pád OddsPortalu se proto
+> nešíří dál, ale vypíše se i s typem chyby: kurzy z OddsPortalu z toho
+> běhu se nepoužijí žádné, takže ani `op.ScopeError` nevede k sázce za
+> neověřený trh.
+>
+> :returns: dlouhý tvar — řádek na (zápas, linii, sázkovku) se sloupcem
+>     ``source``. Prázdný rámec je **platná odpověď** (kurzy ještě nejsou
+>     vypsané), ne chyba.
+
+#### `zapasy_pro_zalohu(sched: pd.DataFrame, books: pd.DataFrame, *, now = None, quiet: bool = True) -> pd.DataFrame`
+
+> Zápasy rozpisu, které nemají ani jeden kurz a ještě nezačaly.
+>
+> Rozehraný zápas se nedohledává: OddsPortal ho nevypisuje schválně a sázka
+> na něj se podat nedá (31. 10. 2026 tak zůstaly bez kurzů časné zápasy,
+> které začaly před během). Chybí-li ``start_utc``, zápas se bere jako
+> nezačatý — radši dotaz navíc než tiše chybějící kurz.
+
+#### `scrape_betexplorer(games: pd.DataFrame, *, game_day, goal_lines, quiet: bool = False) -> pd.DataFrame`
+
+> Záloha: kurzy zadaných zápasů rozpisu z BetExploreru, tvar :func:`scrape`.
+>
+> Výpis ligy (1 dotaz) → párování na rozpis týmž pravidlem jako OddsPortal
+> (dvojice týmů, posun data 0 / +1 v zóně stránky) → zápasy, které výpis
+> nemá (poslední den v měsíci), ze stránek domácích týmů → kurzy 1 dotaz na
+> zápas s pauzou ``scrape.delay_s``. Všechno čisté cesty (viz `bx`).
+
+#### `scrape_oddsportal(sched: pd.DataFrame, *, game_day, goal_lines, v_davce: str = '', quiet: bool = False) -> pd.DataFrame`
+
+> Hlavní zdroj: kurzy zápasů rozpisu z OddsPortalu, tvar :func:`scrape`.
 
 #### `guard(books: pd.DataFrame, *, quiet: bool = False) -> pd.DataFrame`
 
@@ -1559,6 +1603,15 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > 🔴 Vybírá se **nejnovější snímek na trojici (zápas, linie, sázkovka)**,
 > protože tabulka je append-only. ``before`` ten výběr omezí na okamžik
 > v minulosti — tím se dá zrekonstruovat, co bylo vidět v době rozhodování.
+
+#### `jeden_zdroj_na_zapas(df: pd.DataFrame) -> pd.DataFrame`
+
+> Nechá u každého zápasu jen kurzy zdroje, který ho stáhl naposledy.
+>
+> Kurzy jednoho zápasu ze dvou zdrojů (OddsPortal v jednom běhu, záloha
+> v jiném) mají různé ``event_id``, takže je ``DISTINCT ON`` v :func:`load`
+> nesloučí — a `bt.best_odds()` by pak bral maximum přes dva weby, tedy
+> i přes dva různé okamžiky. Bere se zdroj s nejnovějším ``captured_at``.
 
 #### `uloz_snimek(books: pd.DataFrame, *, game_day, davka: str | None = None, stazeno = None, path: Path | None = None) -> None`
 
@@ -1652,6 +1705,12 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `_TEAM_PAGE_RE` | `re.compile('<loc>(?:https://www\\.betexplorer\\.com)?/hockey/team/([a-z0-9-]+)/([A-Za-z0-9]{8})/results/</l…` |
 | `_DAY_SHIFTS` | `(0, 1)` |
 | `_ODDS_URL` | `BASE_URL + '/match-odds-old/{match_id}/1/ou/1/en/'` |
+| `_ODDS_URL_UPCOMING` | `BASE_URL + '/match-odds-old/{match_id}/0/ou/1/en/'` |
+| `_FIXTURES_URL` | `BASE_URL + '/hockey/usa/nhl/fixtures/'` |
+| `_TEAM_FIXTURES_URL` | `BASE_URL + '/hockey/team/{slug}/{team_id}/fixtures/'` |
+| `PAGE_TZ` | `'Etc/GMT-1'` |
+| `_FIXTURE_DT_RE` | `re.compile('^(?:(Today\|Tomorrow)\|(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})?)\\s*(\\d{1,2}:\\d{2})$')` |
+| `FIXTURE_COLUMNS` | `['betexplorer_match_id', 'home_team', 'away_team', 'date_page', 'time_page']` |
 
 #### `season_slug(season_start_year: int) -> str`
 
@@ -1902,7 +1961,7 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > :param allow_unmatched: viz `map_to_nhl_ids()`. Bez něj v běžící sezóně
 >     spadne, kdykoli MoneyPuck ještě nevydal zápas, který BetExplorer má.
 
-#### `fetch_bookmaker_odds(match_id: str, tries: int | None = None, goal_lines: Iterable[float] | None = None) -> list[dict] | None`
+#### `fetch_bookmaker_odds(match_id: str, tries: int | None = None, goal_lines: Iterable[float] | None = None, *, upcoming: bool = False) -> list[dict] | None`
 
 > Kurzy O/U jednoho zápasu, řádek na (linii, sázkovku).
 >
@@ -1915,6 +1974,16 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > posílá všechny linie od 1.5 do 12.5 jedním dotazem a filtr se uplatní až
 > tady; šetří to místo v databázi. Výchozí je ``scrape.goal_lines``
 > z `config.yaml`. Explicitně předané prázdno znamená „ber všechny linie“.
+>
+> ``upcoming=True`` čte kurzy **nadcházejícího** zápasu (záloha OddsPortalu,
+> `scripts.pipeline.upcoming_odds`). Tabulka má tentýž tvar jako archiv.
+> Trh 60 minut ověřen 4. 11. 2026 souběhem s OddsPortalem (scope Full Time)
+> na 4 zápasech: Betano, Chance a Tipsport 72/72 kombinací (zápas × linie
+> × sázkovka) na setinu stejně, **i na sudých liniích (4.5, 8.5 …)**, kde se
+> trh včetně prodloužení liší o desetiny až celé jednotky kurzu; iFortuna
+> 14/24 s rozdíly ±0,01–0,2 na lichých i sudých = pohyb kurzu za 13 minut
+> mezi staženími. Stránka trh nepojmenuje, takže se to ověřit při každém
+> stažení nedá — hlídá jen `bt.mixed_market_check()`.
 
 #### `scrape_bookmaker_odds(match_ids: Iterable[str], *, delay_s: float | None = None, goal_lines: Iterable[float] | None = None, progress_every: int = 100) -> tuple[pd.DataFrame, list[str]]`
 
@@ -1922,6 +1991,49 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > Nestažené zápasy se **vrací, ne zamlčují** — volající se má rozhodnout,
 > jestli je zkusí znovu, ne zjistit až z chybějících řádků v databázi.
+
+#### `page_today() -> date`
+
+> Dnešní datum v zóně stránky (`PAGE_TZ`).
+
+#### `fixture_datetime(text: str, today: date) -> tuple[date, str] | None`
+
+> Datum a čas zápasu z výpisu → ``(datum, "HH:MM")``; nečitelné → ``None``.
+>
+> Datum bez roku (``"02.01. 01:00"``) dostane rok, se kterým leží nejblíž
+> ``today`` — jinak by na Silvestra vyšlo o rok zpátky (stejné pravidlo
+> jako `oddsportal._date_header`). ``today`` je den v zóně stránky.
+
+#### `parse_fixtures(html: str, today: date | None = None) -> pd.DataFrame`
+
+> Výpis ``/hockey/usa/nhl/fixtures/`` (HTML) → nadcházející zápasy. Bez sítě.
+>
+> Čas stojí jen v prvním řádku skupiny zápasů se stejným začátkem, další
+> řádky ho dědí. Nečitelný čas se **nedědí**: zápasy pod ním dostanou
+> ``date_page`` = ``None`` a viditelně se nespárují, místo aby tiše převzaly
+> datum předchozí skupiny.
+
+#### `fetch_fixtures() -> pd.DataFrame`
+
+> Nadcházející zápasy ligy z čisté cesty ``/hockey/usa/nhl/fixtures/`` — 1 dotaz.
+
+#### `parse_team_fixtures(html: str, today: date | None = None) -> pd.DataFrame`
+
+> Stránka ``/hockey/team/{slug}/{team_id}/fixtures/`` (HTML) → zápasy. Bez sítě.
+>
+> Datum je plné, s rokem (``"01.12.2026 01:00"``), a výpis sahá přes přelom
+> měsíce. Pořadí buněk je domácí, hosté (tým sám je v ``<strong>``, soupeř
+> v odkazu). Odkaz na zápas se hledá podle tvaru URL, ne podle pořadí —
+> prvním odkazem v řádku bývá soupeř.
+
+#### `fetch_team_fixtures(teams: Iterable[str], delay_s: float = 0.7) -> pd.DataFrame`
+
+> Nadcházející zápasy vyjmenovaných týmů (plné názvy) ze stránek týmů.
+>
+> Záchrana pro zápasy, které výpis ligy nemá — **poslední den v měsíci**
+> v něm chybí noční zápasy, protože v zóně stránky už patří do dalšího
+> měsíce (30. 11. 2026: 1 zápas ze 6). Dotazy: sitemapa + jeden na tým
+> (+ 1–2, kdyby šlo o dvojznačné Toronto, viz `nhl_team_pages`).
 
 #### `matches_to_scrape(engine, season: str, *, days_back: int | None = None, today = None) -> pd.DataFrame`
 
@@ -2971,6 +3083,15 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > Shoda s průměrem vyšla 31/66, ale jen na liniích, kde mají všechny sázkovky
 > tentýž kurz — tam maximum a průměr splývají a nic to nerozlišuje.
 >
+> ⚠️ **Sbalený řádek platil do 2. 11. 2026.** Od 3. 11. je u NHL prázdný
+> (``0 | - | - | -``): české sázkovky OddsPortal přeřadil do sekce „Betting
+> Exchanges", která se objeví jen pod rozbalenou linií
+> (:func:`_read_exchange_books`). Produkce čte po sázkovkách
+> (:func:`fetch_bookmaker_odds`, ``scrape_many(…, with_bookmakers=True)``),
+> takže sbalený řádek nepotřebuje; :func:`fetch_over_under` s dnešní stránkou
+> nevrátí nic. Když OddsPortal nedodá kurzy vůbec, zápasy dohledá záloha
+> z BetExploreru (`scripts.pipeline.upcoming_odds.scrape`).
+>
 > **OddsPortal sleduje tytéž čtyři české sázkovky jako BetExplorer**
 > (Betano.cz, Chance.cz, iFortuna.cz, Tipsport.cz) — stránka je geolokovaná.
 >
@@ -3074,6 +3195,7 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 | `_TIME_RE` | `re.compile('^(\\d{2}:\\d{2})')` |
 | `_LINE_RE` | `re.compile('^Over/Under\\s*([+-]?[\\d.]+)$')` |
 | `_NUM_RE` | `re.compile('^\\d+\\.\\d+$')` |
+| `_EXCHANGES` | `'Betting Exchanges'` |
 | `_UPCOMING_COLUMNS` | `['event_id', 'match_url', 'home_team', 'away_team', 'date_page', 'time_page', 'starts_page']` |
 | `_ODDS_COLUMNS` | `['event_id', 'goal_line', 'over_odds', 'under_odds', 'n_bookmakers', 'payout']` |
 | `_BOOK_COLUMNS` | `['event_id', 'goal_line', 'bookmaker', 'over_odds', 'under_odds']` |
@@ -3149,7 +3271,7 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > :param today: kvůli doplnění roku u hlaviček „Today, …"; ``None`` = dnes
 
-#### `pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame) -> pd.DataFrame`
+#### `pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame, *, zdroj: str = 'OddsPortal') -> pd.DataFrame`
 
 > Přiřadí zápasům z OddsPortalu jejich oficiální ``nhl_game_id``.
 >
@@ -3162,6 +3284,10 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > zápasů, OddsPortal z nich jeden na 29. 9. a čtyři na 30. 9., protože 01:00
 > SEČ je ještě 29. 9. východního času. Dvojice týmů přitom seděly přesně
 > včetně toho, kdo je doma.
+>
+> Totéž pravidlo páruje i výpis nadcházejících zápasů BetExploreru (záloha
+> kurzů, `upcoming_odds.scrape_betexplorer`) — ``games`` pak nese ID zápasu
+> BetExploreru ve sloupci ``event_id`` a ``zdroj`` jen upřesní hlášku.
 >
 > :raises RuntimeError: Když by některý zápas vyšel dvakrát. Radši chyba než
 >     tiše prohozený zápas — stejné pravidlo jako u BetExploreru.
@@ -3201,6 +3327,9 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 > 66/66, viz docstring modulu), takže odpovídají tomu, co nad historií počítá
 > :func:`scripts.utils.betting.best_odds`.
 >
+> ⚠️ Čte sbalený řádek, který je od 3. 11. 2026 prázdný (sázkovky v sekci
+> „Betting Exchanges") — s dnešní stránkou nevrátí nic. Produkce ho nevolá.
+>
 > :param goal_lines: Které linie nechat. ``None`` = ``scrape.goal_lines``
 >     z `config.yaml`, tedy tytéž, jaké se ukládají z BetExploreru.
 > :param scope: :data:`SCOPE_FULL_TIME` (60 minut) nebo
@@ -3218,6 +3347,34 @@ Rozsah: **35 modulů, 326 funkcí a metod**. Architekturu a tok dat popisuje [AR
 >
 > Stejná struktura jako `l0.bet_course_bookmaker`, takže se dá porovnávat
 > přímo s BetExplorerem.
+>
+> Sázkovky se čtou z tabulky „Bookmakers" i ze sekce „Betting Exchanges"
+> (:func:`_read_exchange_books`) — od 3. 11. 2026 jsou české sázkovky tam
+> a sbalený řádek linie ukazuje ``0 | - | - | -``. Linie se proto berou
+> z popisků (:func:`_line_labels`), ne z čísel sbaleného řádku.
+>
+> :raises LookupError: Když žádná linie nemá kurz žádné sázkovky — počítá
+>     se jako zápas bez kurzů (``max_consecutive_misses`` v
+>     :func:`scrape_many`), ne jako tichý prázdný výsledek.
+
+#### `_line_labels(d) -> list[str]` *(soukromá)*
+
+> Popisky linií v tabulce O/U (``+4.5`` …), i když sbalený řádek nemá kurzy.
+
+#### `_read_exchange_books(d, line_label: str) -> list[dict]` *(soukromá)*
+
+> Řádky sázkovek v sekci „Betting Exchanges" pod rozbalenou linií.
+>
+> Naměřeno 3. 11. 2026: OddsPortal přeřadil všechny čtyři české sázkovky
+> z tabulky „Bookmakers" do sekce „Betting Exchanges". Sekce se objeví jen
+> pod **rozbalenou** linií (sbaleno žádná, rozbalená linie jedna, přímo pod
+> ní) a řádek vypadá takhle:
+> ``Chance.cz | claim bonus | Back | 1.33 | (0) | 3.36 | 95.3%``
+>
+> Linie v řádku není, proto se sekce čte, jen když je na stránce **právě
+> jedna** a nejbližší linie nad ní je ta čtená — jinak by šlo přečíst
+> kurzy jiné linie. Bere se jen strana **Back** (kurz, za který se sází);
+> „Lay" je cena burzy za opačnou stranu a do maxima nepatří.
 
 #### `_read_books(d, line_label: str) -> list[dict]` *(soukromá)*
 

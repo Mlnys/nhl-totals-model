@@ -39,6 +39,15 @@ v tomhle bodě nerozcházejí.
 Shoda s průměrem vyšla 31/66, ale jen na liniích, kde mají všechny sázkovky
 tentýž kurz — tam maximum a průměr splývají a nic to nerozlišuje.
 
+⚠️ **Sbalený řádek platil do 2. 11. 2026.** Od 3. 11. je u NHL prázdný
+(``0 | - | - | -``): české sázkovky OddsPortal přeřadil do sekce „Betting
+Exchanges", která se objeví jen pod rozbalenou linií
+(:func:`_read_exchange_books`). Produkce čte po sázkovkách
+(:func:`fetch_bookmaker_odds`, ``scrape_many(…, with_bookmakers=True)``),
+takže sbalený řádek nepotřebuje; :func:`fetch_over_under` s dnešní stránkou
+nevrátí nic. Když OddsPortal nedodá kurzy vůbec, zápasy dohledá záloha
+z BetExploreru (`scripts.pipeline.upcoming_odds.scrape`).
+
 **OddsPortal sleduje tytéž čtyři české sázkovky jako BetExplorer**
 (Betano.cz, Chance.cz, iFortuna.cz, Tipsport.cz) — stránka je geolokovaná.
 
@@ -185,6 +194,8 @@ _REL_DATE_HDR_RE = re.compile(r"^(?:Yesterday|Today|Tomorrow), (\d{1,2} [A-Z][a-
 _TIME_RE = re.compile(r"^(\d{2}:\d{2})")
 _LINE_RE = re.compile(r"^Over/Under\s*([+-]?[\d.]+)$")
 _NUM_RE = re.compile(r"^\d+\.\d+$")
+#: Nadpis sekce, kam OddsPortal 3. 11. 2026 přeřadil české sázkovky.
+_EXCHANGES = "Betting Exchanges"
 
 _UPCOMING_COLUMNS = [
     "event_id", "match_url", "home_team", "away_team",
@@ -385,7 +396,8 @@ def parse_upcoming(html: str, today: date | None = None) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=_UPCOMING_COLUMNS)
 
 
-def pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame) -> pd.DataFrame:
+def pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame, *,
+                           zdroj: str = "OddsPortal") -> pd.DataFrame:
     """Přiřadí zápasům z OddsPortalu jejich oficiální ``nhl_game_id``.
 
     Sesterská funkce k :func:`scripts.utils.betexplorer.pair_with_nhl_schedule`.
@@ -397,6 +409,10 @@ def pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame) -> pd.DataF
     zápasů, OddsPortal z nich jeden na 29. 9. a čtyři na 30. 9., protože 01:00
     SEČ je ještě 29. 9. východního času. Dvojice týmů přitom seděly přesně
     včetně toho, kdo je doma.
+
+    Totéž pravidlo páruje i výpis nadcházejících zápasů BetExploreru (záloha
+    kurzů, `upcoming_odds.scrape_betexplorer`) — ``games`` pak nese ID zápasu
+    BetExploreru ve sloupci ``event_id`` a ``zdroj`` jen upřesní hlášku.
 
     :raises RuntimeError: Když by některý zápas vyšel dvakrát. Radši chyba než
         tiše prohozený zápas — stejné pravidlo jako u BetExploreru.
@@ -422,7 +438,7 @@ def pair_with_nhl_schedule(games: pd.DataFrame, sched: pd.DataFrame) -> pd.DataF
         dup = cand[key].duplicated(keep=False)
         if dup.any():
             raise RuntimeError(
-                f"párování OddsPortal ↔ NHL API není jednoznačné, {key} se opakuje: "
+                f"párování {zdroj} ↔ NHL API není jednoznačné, {key} se opakuje: "
                 f"{sorted(cand.loc[dup, key].unique())}"
             )
 
@@ -557,6 +573,9 @@ def fetch_over_under(
     66/66, viz docstring modulu), takže odpovídají tomu, co nad historií počítá
     :func:`scripts.utils.betting.best_odds`.
 
+    ⚠️ Čte sbalený řádek, který je od 3. 11. 2026 prázdný (sázkovky v sekci
+    „Betting Exchanges") — s dnešní stránkou nevrátí nic. Produkce ho nevolá.
+
     :param goal_lines: Které linie nechat. ``None`` = ``scrape.goal_lines``
         z `config.yaml`, tedy tytéž, jaké se ukládají z BetExploreru.
     :param scope: :data:`SCOPE_FULL_TIME` (60 minut) nebo
@@ -607,6 +626,15 @@ def fetch_bookmaker_odds(
 
     Stejná struktura jako `l0.bet_course_bookmaker`, takže se dá porovnávat
     přímo s BetExplorerem.
+
+    Sázkovky se čtou z tabulky „Bookmakers" i ze sekce „Betting Exchanges"
+    (:func:`_read_exchange_books`) — od 3. 11. 2026 jsou české sázkovky tam
+    a sbalený řádek linie ukazuje ``0 | - | - | -``. Linie se proto berou
+    z popisků (:func:`_line_labels`), ne z čísel sbaleného řádku.
+
+    :raises LookupError: Když žádná linie nemá kurz žádné sázkovky — počítá
+        se jako zápas bez kurzů (``max_consecutive_misses`` v
+        :func:`scrape_many`), ne jako tichý prázdný výsledek.
     """
     wait_s = wait_s if wait_s is not None else get_setting("oddsportal.wait_s")
     if goal_lines is None:
@@ -615,19 +643,20 @@ def fetch_bookmaker_odds(
 
     _open_over_under(d, match_url, scope, wait_s)
 
-    rows = []
+    labels = []
     for _ in range(int(wait_s / 2)):
         time.sleep(2)
-        rows = _read_collapsed(d)
-        if len(rows) > 1:
+        labels = _line_labels(d)
+        if len(labels) > 1:
             break
 
     event_id = match_url.split("#")[-1].split(":")[0]
     out = []
-    for r in rows:
-        if wanted is not None and r["goal_line"] not in wanted:
+    for line_label in labels:
+        goal_line = float(line_label)
+        if wanted is not None and goal_line not in wanted:
             continue
-        label = f"Over/Under {r['line_label']}"
+        label = f"Over/Under {line_label}"
         els = d.find_elements(By.XPATH, f"//span[normalize-space(text())='{label}']")
         if not els:
             continue
@@ -642,16 +671,81 @@ def fetch_bookmaker_odds(
         books = []
         for _ in range(8):
             time.sleep(1.2)
-            books = _read_books(d, r["line_label"])
+            books = _read_books(d, line_label)
+            known = {b["bookmaker"] for b in books}
+            books += [b for b in _read_exchange_books(d, line_label)
+                      if b["bookmaker"] not in known]
             if books:
                 break
         for b in books:
-            out.append({"event_id": event_id, "goal_line": r["goal_line"], **b})
+            out.append({"event_id": event_id, "goal_line": goal_line, **b})
         with contextlib.suppress(Exception):
             el.click()
             time.sleep(1.0)
 
+    if not out:
+        raise LookupError(
+            f"{match_url}: žádná linie nemá kurz žádné sázkovky "
+            f"(tabulka „Bookmakers“ ani sekce „{_EXCHANGES}“)"
+        )
     return pd.DataFrame(out, columns=_BOOK_COLUMNS)
+
+
+def _line_labels(d) -> list[str]:
+    """Popisky linií v tabulce O/U (``+4.5`` …), i když sbalený řádek nemá kurzy."""
+    soup = BeautifulSoup(d.page_source, "html.parser")
+    out = []
+    for tr in soup.find_all("tr"):
+        for span in tr.find_all("span"):
+            m = _LINE_RE.match(span.get_text(strip=True))
+            if m:
+                if m.group(1) not in out:
+                    out.append(m.group(1))
+                break
+    return out
+
+
+def _read_exchange_books(d, line_label: str) -> list[dict]:
+    """Řádky sázkovek v sekci „Betting Exchanges" pod rozbalenou linií.
+
+    Naměřeno 3. 11. 2026: OddsPortal přeřadil všechny čtyři české sázkovky
+    z tabulky „Bookmakers" do sekce „Betting Exchanges". Sekce se objeví jen
+    pod **rozbalenou** linií (sbaleno žádná, rozbalená linie jedna, přímo pod
+    ní) a řádek vypadá takhle:
+    ``Chance.cz | claim bonus | Back | 1.33 | (0) | 3.36 | 95.3%``
+
+    Linie v řádku není, proto se sekce čte, jen když je na stránce **právě
+    jedna** a nejbližší linie nad ní je ta čtená — jinak by šlo přečíst
+    kurzy jiné linie. Bere se jen strana **Back** (kurz, za který se sází);
+    „Lay" je cena burzy za opačnou stranu a do maxima nepatří.
+    """
+    soup = BeautifulSoup(d.page_source, "html.parser")
+    sections = [h.find_parent("section") for h in soup.find_all("h2")
+                if h.get_text(strip=True) == _EXCHANGES]
+    sections = [s for s in sections if s is not None]
+    if len(sections) != 1:
+        if sections:
+            logger.warning("OddsPortal: %d sekcí „%s“ místo jedné — linii %s nečtu",
+                           len(sections), _EXCHANGES, line_label)
+        return []
+    nad = sections[0].find_previous(
+        lambda t: t.name == "span" and _LINE_RE.match(t.get_text(strip=True)) is not None)
+    if nad is None or nad.get_text(strip=True) != f"Over/Under {line_label}":
+        return []
+
+    out, seen = [], set()
+    for div in sections[0].find_all("div"):
+        cells = div.get_text("|", strip=True).split("|")
+        nums = [c for c in cells if _NUM_RE.match(c)]
+        if len(nums) != 2 or cells.count("Back") != 1 or "Lay" in cells:
+            continue
+        name = cells[0]
+        if name in seen or name in ("Back", "Lay") or name.lower() == "claim bonus":
+            continue
+        seen.add(name)
+        out.append({"bookmaker": name, "over_odds": float(nums[0]),
+                    "under_odds": float(nums[1])})
+    return out
 
 
 def _read_books(d, line_label: str) -> list[dict]:

@@ -130,6 +130,9 @@ davka:
 # řádku je **maximum přes sázkovky, na každé straně zvlášť** — 66/66 shoda
 # s maximem. Je to tedy totéž, co `bt.best_odds()` dělá nad BetExplorerem,
 # takže se historie a produkce v tomhle nerozcházejí.
+# ⚠️ Od 3. 11. 2026 je sbalený řádek prázdný: české sázkovky jsou v sekci
+# „Betting Exchanges" pod rozbalenou linií. Stahuje se po sázkovkách, takže
+# na maximum ze sbaleného řádku produkce nikdy nespoléhala.
 oddsportal:
   # Scope (podzáložka) = který trh se odebírá. TOHLE JE NEJDRAŽŠÍ ČÍSLO
   # V CELÉM SOUBORU — viz invariant 1 („Trh je 60 minut") v docs/ARCHITECTURE.md.
@@ -170,3 +173,11 @@ oddsportal:
   # a 264 z 264 kurzů bylo beze změny. Delší okno ale znamená sázku za starší
   # cenu: týž den se mezi 14:33 a 18:52 pohnulo 59 ze 72 kurzů.
   snimek_platnost_min: 60
+
+  # Záloha z BetExploreru pro zápasy, ke kterým OddsPortal nic nestáhl
+  # (selhal celý, nebo jen u části zápasů; rozehrané zápasy se nedohledávají).
+  # Rozhodnuto 4. 11. 2026 po výpadku 3. 11. (OddsPortal 0/11 po 619 s).
+  # Trh 60 minut ověřen týž den souběhem: Betano, Chance a Tipsport 72/72
+  # kombinací na setinu, i na sudých liniích. Zátěž: výpis ligy + 1 dotaz
+  # na zápas, bez prohlížeče. false = bez zálohy (stav do 4. 11. 2026).
+  zaloha_betexplorer: true
