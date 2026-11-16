@@ -3,14 +3,15 @@
 🔴 **Tohle není právní rozbor.** Je to soupis toho, co bylo **změřeno** a jak se
 podle toho kód zařídil.
 
-Projekt čerpá z pěti zdrojů. Dva jsou veřejná data poskytovaná ke čtení, dva
-jsou komerční weby a jeden je ruční vstup. Dělit to na „scrapuje / nescrapuje"
-nedává smysl — každý zdroj má jiný profil a jiná pravidla.
+Z webu projekt čerpá ze čtyř zdrojů: dva poskytují veřejná data ke čtení, dva
+jsou komerční weby. K nim přistupuje ruční vstup brankářů. Dělit to na
+„scrapuje / nescrapuje" nedává smysl — každý zdroj má jiný profil a jiná
+pravidla.
 
 | zdroj | povaha | způsob | zátěž denního běhu |
 |---|---|---|---|
-| **NHL API** | oficiální veřejné API, bez `robots.txt` | `requests` / `nhl-api-py` | 1–4 dotazy |
-| **MoneyPuck** | veřejný CSV export | `requests`, **podmíněně** | 1 dotaz, obvykle 0 bajtů |
+| **NHL API** | oficiální veřejné API, `robots.txt` povoluje vše | `requests` / `nhl-api-py` | 1–4 dotazy |
+| **MoneyPuck** | datový soubor nabízený ke stažení, s podmínkami užití (níž) | `requests`, **podmíněně** | 1 dotaz, obvykle 0 bajtů |
 | **BetExplorer** | komerční web | `requests` + bs4, **jen čisté cesty** | 1 dotaz (+ 1 + N jako záloha kurzů, jen při výpadku OddsPortalu) |
 | **OddsPortal** | komerční web (SPA) | headless prohlížeč | ⚠️ řádově tisíce podřízených dotazů |
 | brankáři | ruční konsenzus z veřejných stránek | — | 0 |
@@ -104,6 +105,14 @@ zapsané, aby to někdo „nevylepšil" zpátky.
 nevěděl, jak je starý. Při kontrole ležel na disku výtisk o dva měsíce starší
 než zdroj.
 
+### Podmínky MoneyPucku
+
+MoneyPuck svá data poskytuje zdarma pro nekomerční užití. Podmínkou je uvádět
+**MoneyPuck.com jako zdroj** všude, kde se z jejich dat něco ukazuje, a
+stahovat jen soubory vypsané na jejich stránce s daty — jiné jen se svolením.
+Kód v repozitáři stahuje jediný soubor, herní data všech týmů, který ta
+stránka nabízí ke stažení, a zdroj uvádí v README. Nic se tedy nescrapuje.
+
 ---
 
 ## Jak se scrapuje
@@ -177,10 +186,12 @@ v dávkovém **jednou**.
 
 ## Čeho se projekt nedopouští
 
-* **nemaskuje automatizaci.** Headless prohlížeč hlásí `navigator.webdriver`
-  pravdivě. Přepínač, který to schovával, byl z kódu **odstraněn** — bylo
-  změřeno, že na funkci nezáleží, takže to byl řádek s nulovým přínosem
-  a nenulovou cenou na obhajobu;
+* **neschovává automatizaci před stránkou.** Headless prohlížeč hlásí
+  `navigator.webdriver` pravdivě. Přepínač, který to schovával, byl z kódu
+  **odstraněn** — bylo změřeno, že na funkci nezáleží, takže to byl řádek
+  s nulovým přínosem a nenulovou cenou na obhajobu. ⚠️ Hlavička `User-Agent`
+  ale automatizaci nepřizná: prohlížeč posílá řetězec běžného desktopového
+  Chromu, klienti přes `requests` obecné `Mozilla/5.0`;
 * **neobchází žádnou platební ani přihlašovací bránu.** Všechna čtená data jsou
   veřejně zobrazená bez účtu;
 * **nevolá zakázané endpointy** (viz výš);

@@ -4,8 +4,8 @@
 
 An end-to-end data project: a layered PostgreSQL warehouse, a Poisson model
 and a daily production pipeline that look for value bets on **total goals in
-NHL games** (over/under, settled on the 60-minute result). It has been running
-daily in production since the 2026/27 season opener.
+NHL games** (over/under, settled on the 60-minute result). It has been in
+production since the opening night of the 2026/27 season.
 
 > **This repository holds the machine, not the strategy.** The concrete
 > selection rule, the trained model and the research behind them are
@@ -17,16 +17,14 @@ daily in production since the 2026/27 season opener.
 
 ## Project in numbers
 
-*As of 27 October 2026.*
-
 | | |
 |---|---|
-| **In production** | daily since the season opener on 29 Sep 2026; live pre-match odds captured on 17 game days so far |
-| **History** | 6,700+ games — five complete regular seasons (2021/22–2025/26) plus the live one |
-| **Odds** | ~139,000 historical odds rows (up to 4 bookmakers × 6 goal lines) and 3,000+ pre-match rows captured live, which can never be backfilled |
+| **In production** | since the opening night of the 2026/27 season (29 Sep 2026) |
+| **History** | five complete regular seasons, 2021/22–2025/26 (6,560 games), plus the current season as it is played |
+| **Odds** | ~139,000 historical odds rows for those five seasons (up to 4 bookmakers × 6 goal lines), plus pre-match odds captured live on game days — stored append-only, because they can never be fetched later |
 | **Warehouse** | 5 sources → 3 layers → 9 tables; 80+ columns per game in the feature layer |
-| **Code** | ~11,700 lines of Python in 47 files |
-| **Quality** | 42 unit tests and 10 consistency checks, run by CI on every push |
+| **Code** | 12,000+ lines of Python |
+| **Quality** | 60+ unit tests and 10 consistency checks, run by CI on every push |
 
 ## What it does
 
@@ -117,8 +115,7 @@ downloads it.
 Each web source has a documented assessment: measured `robots.txt` of both
 odds sites, forbidden paths respected, delays, conditional downloads and
 safeguards against needless load — see [`docs/SCRAPING.md`](docs/SCRAPING.md).
-The low risk comes from volume and pace, not from being invisible, and the
-code does not pretend to be anyone else.
+The low risk comes from volume and pace, not from being invisible.
 
 ## Key parts of the project
 
@@ -246,8 +243,9 @@ the code. Those are exactly the places where something in this project once
 drifted silently.
 
 The unit tests cover the pure functions that a bet and its settlement rest on:
-the 60-minute score, date headers from the odds site, goal probabilities,
-de-vigging, best price, the leakage-free threshold, game-day batches. They run
+the 60-minute score, date headers from both odds sites, reading odds from the
+page, the switch to the fallback odds source, goal probabilities, de-vigging,
+best price, the leakage-free threshold, game-day batches. They run
 on made-up inputs, without a database and without the rule, and each was also
 checked against a planted bug.
 

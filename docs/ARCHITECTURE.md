@@ -6,16 +6,16 @@ obecný postup rozhodování v [METHOD.md](METHOD.md). **Tenhle soubor popisuje,
 JAK to funguje, ne PROČ se to tak rozhodlo** — konkrétní rozhodnutí a čísla
 v repozitáři záměrně nejsou.
 
-Stav k 20. 10. 2026: sezóna 2026/27 běží a pipeline je v denním provozu.
-Diagramy jsou v Mermaid, takže se vykreslí v náhledu VS Code i na GitHubu.
+Pipeline je v provozu od začátku sezóny 2026/27. Diagramy jsou v Mermaid, takže se vykreslí v náhledu VS Code i na GitHubu.
 
 ---
 
 ## 1. Jednou větou
 
-Z pěti zdrojů (čtyři scrapované, jeden ruční) se plní **L0** (surová data),
-nad nimi **L1** počítá featury na úrovni tým–zápas, **L2** z nich Poissonovým
-GLM spočítá očekávané góly obou týmů, sečte je na `λ_total`, převede na férové
+Ze čtyř stahovaných zdrojů a jednorázově spočtených vzdáleností arén se plní
+**L0** (surová data), nad nimi **L1** počítá featury na úrovni tým–zápas, **L2**
+z nich a z ručně zadaných startujících brankářů Poissonovým GLM spočítá
+očekávané góly obou týmů, sečte je na `λ_total`, převede na férové
 kurzy a porovná s nabídkou sázkovek — a co projde **variantou A**, zapíše jako
 doporučenou sázku, kterou při některém z dalších běhů sám vyhodnotí.
 
@@ -28,7 +28,7 @@ flowchart TB
     subgraph SRC["🌐 Externí zdroje"]
         NHL["NHL API<br/>api-web.nhle.com<br/>rozpis, skóre, boxscore"]
         BX["BetExplorer<br/>čistá cesta /results/<br/>+ /match-odds-old/<br/>+ záloha předzápasových kurzů"]
-        MP["MoneyPuck<br/>all_teams.csv, 126 MB<br/>podmíněné stažení"]
+        MP["MoneyPuck<br/>all_teams.csv, přes 100 MB<br/>podmíněné stažení"]
         OP["OddsPortal<br/>Selenium, hlavní zdroj<br/>předzápasových kurzů"]
         GEO["data/teams.csv<br/>+ geopy"]
     end
@@ -49,7 +49,7 @@ flowchart TB
     end
 
     subgraph L1["L1 — featury nad historií"]
-        GF["l1.games_features<br/>1 řádek na zápas, 81 sloupců"]
+        GF["l1.games_features<br/>1 řádek na zápas, přes 80 sloupců"]
     end
 
     subgraph L2["L2 — model, pravidlo, evidence"]
@@ -61,7 +61,7 @@ flowchart TB
 
     subgraph OUT["📤 Výstupy"]
         TICKET["Sázkový lístek<br/>zápas, linie, strana,<br/>kurz, sázkovka, částka"]
-        MON["Monitoring<br/>propad proti kroku 5"]
+        MON["Monitoring<br/>propad proti<br/>očekávanému rozdělení"]
         CHK["Kontroly<br/>check_all.py"]
     end
 
@@ -198,7 +198,7 @@ na jednom místě:
 | `l0.bet_course_bookmaker` | `(betexplorer_match_id, goal_line, bookmaker)` | kurz odehraného zápasu na linii u sázkovky | `l0.kurzy_historie()` |
 | `l0.odds_upcoming` | `(event_id, goal_line, bookmaker, captured_at)` | append-only snímky kurzů budoucích zápasů | `upcoming_odds.store()` |
 | `l0.distance` | `id`, dvojice týmů | vzdálenost arén | jednorázově |
-| `l1.games_features` | `game_id` — NHL ID | řádek na zápas, 81 sloupců | `l1_features.to_db()` |
+| `l1.games_features` | `game_id` — NHL ID | řádek na zápas, přes 80 sloupců | `l1_features.to_db()` |
 | `l2.team_lambda_predictions` | `(team, opponent, date, source)` | 2 řádky na zápas každého běhu — λ a všech 11 featur | `DayRun.to_db()` |
 | `l2.valuation_bets` | `(game_date, home_team, away_team, goal_line, bet_side, source)` | jen doporučené sázky + výsledek | `DayRun.to_db()`, `settlement` |
 | ~~`l0.bet_course`~~ | `bet_course_id` | — | 🔴 **nahrazená**, nic z ní nečte |
@@ -267,7 +267,7 @@ použitelné jen pro týž hrací den, všechny zápasy vstupu a do
 
 ## 5. L1 — featury nad historií
 
-Vstup jsou tři tabulky L0, výstup `l1.games_features` (81 sloupců, jeden
+Vstup jsou tři tabulky L0, výstup `l1.games_features` (přes 80 sloupců, jeden
 řádek na zápas). Počítá se **jedna sezóna na běh** — rolling okna se přes
 hranici sezóny nepřenášejí.
 
@@ -438,7 +438,7 @@ sequenceDiagram
     M->>DB: l0.goalie_tracker
     M->>DB: l1 · featury běžící sezóny
     M->>DB: vyhodnoceni · doplnit výsledek starým sázkám
-    M->>U: monitoring · propad proti kroku 5
+    M->>U: monitoring · propad proti očekávanému rozdělení
     M->>W: kontrola · pokrytí proti NHL API
     note over M: 🔴 díra v datech = běh KONČÍ
     M->>U: vstup · šablona input.json
@@ -453,7 +453,7 @@ sequenceDiagram
     rect rgb(230, 244, 234)
     note over U,W: FÁZE 2 — sazky
     U->>M: python main.py sazky
-    M->>M: kurzy ze snímku kroku kurzy<br/>(je-li čerstvý, jinak znovu z OddsPortalu)
+    M->>M: kurzy ze snímku kroku kurzy<br/>(je-li čerstvý, jinak stáhne znovu)
     M->>DB: úplnost historie před dnem · jinak KONEC
     M->>DB: λ, práh, edge, výběr varianty A
     M->>DB: l2.team_lambda_predictions · l2.valuation_bets
@@ -472,7 +472,7 @@ sequenceDiagram
 | 3 | `brankari` | odchytané zápasy → `l0.goalie_tracker` | priprava |
 | 4 | `l1` | featury → `l1.games_features` | priprava |
 | 5 | `vyhodnoceni` | výsledek a zisk k dřívějším sázkám | priprava |
-| 6 | `monitoring` | propad proti očekávání z kroku 5 | priprava |
+| 6 | `monitoring` | propad proti očekávanému rozdělení | priprava |
 | 7 | `kontrola` | pokrytí proti NHL API — 🔴 **při díře běh končí** | priprava |
 | 8 | `vstup` | šablona `input.json` | priprava |
 | 9 | `sazky` | kurzy (ze snímku) + kontrola historie + predikce + lístek + zápis do `l2` | sazky |
@@ -640,21 +640,27 @@ a zařve, když v něm najde definici funkce, cyklus nebo větvení.
 
 ---
 
-## 12. Co je ověřené naživo a co zbývá
+## 12. Co je ověřené naživo
 
-**Ověřené na ostrých dnech sezóny 2026/27:** uložené kurzy odpovídají
-souhrnnému řádku stránky sázkovek; celá cesta *kurzy → vstup → kontrola
-historie → featury → práh → výběr* doběhla v obou dávkách hracího dne
-a skončila správně „dnes se nesází" (featury ještě neexistují); zápasy bez
-featur jsou ve výpisu vidět a sázka na ně nevznikne. Předtím se každý článek
-ověřil zvlášť proti archivu: featury proti L1, práh proti backtestu,
-vyhodnocení proti `bt.settle()`.
+Před sezónou se každý článek ověřil zvlášť proti archivu: featury proti L1,
+práh proti backtestu, vyhodnocení proti `bt.settle()`. Dohrané sezóny ale
+mají všechna data hotová, takže se na nich nemohly projevit vady živého
+provozu. V sezóně 2026/27 se proto naostro ověřilo:
 
-**Zbývá, až pravidlo poprvé vybere sázku:**
+* **kurzy** — uložené kurzy odpovídají stránce sázkovek; záloha
+  z BetExploreru převzala zápas, který OddsPortal nevypsal, i celý den, kdy
+  nevypisoval nic;
+* **celá cesta** *kurzy → vstup → kontrola historie → featury → práh →
+  výběr* v obou dávkách hracího dne — i v prvních týdnech sezóny, kdy featury
+  ani práh ještě neexistovaly a správný výsledek byl „dnes se nesází"; zápasy
+  bez featur jsou ve výpisu vidět a sázka na ně nevznikne;
+* **přelom měsíce** — zápasy, které výsledková stránka už neukazuje, se
+  dohledaly na stránkách domácích týmů;
+* **sázkový lístek** — kurz na lístku odpovídal nabídce sázkovky při podání,
+  trh na základní hrací dobu;
+* **produkce = backtest** — po stažení kurzů odehraných zápasů sezóny
+  (`kurzy-historie`) dal backtest na tytéž dny tytéž λ, tentýž práh a tentýž
+  výběr zápas po zápasu.
 
-1. lístek se skutečnou sázkou — sázkovka a kurz na lístku musí sedět na
-   stránku sázkovky, trh na základní hrací dobu;
-2. prvních několik desítek zápasů s λ: λ proti skutečnému počtu gólů
-   v 60 minutách a rozdělení edge proti backtestu;
-3. až budou staženy kurzy odehraných zápasů sezóny (`kurzy-historie`),
-   backtest na tytéž dny musí vybrat **tytéž sázky** jako produkce.
+Víc dat potřebuje jen porovnání λ se skutečným počtem gólů v 60 minutách
+a rozdělení edge s backtestem; propad hlídá při každé přípravě `monitoring`.
