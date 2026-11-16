@@ -76,7 +76,7 @@ import pandas as pd
 from scripts.utils import betting as bt
 from scripts.utils import config as cfg
 from scripts.utils.config import get_engine
-from scripts.utils.simulation import day_blocks, simulate_flat_units
+from scripts.utils.simulation import day_blocks, sample_season, simulate_flat_units
 
 #: Scénáře pravdy — tytéž, ze kterých se volila jednotka. Ze `strategy.yaml`,
 #: aby je staking i monitoring četly z jednoho místa.
